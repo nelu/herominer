@@ -1,46 +1,46 @@
-from parse import search
+﻿from parse import search
 
 from .. import settings
 from ..utils import session
 
 import json
 import os
-import redis
 
+from ..utils import store
 from ..utils.log import logger
 
 log = logger(__name__)
 
 
 class JSONConfig(dict):
-    """A dictionary-like class to handle reading and writing configuration files with Redis fallback."""
+    """A dictionary-like class to handle reading and writing configuration files with SQLite fallback."""
 
     def __init__(self, file_name):
         super().__init__()
         self.file_path = os.path.join(settings.APP_ACTIONS_CONFIG_DIR, file_name)
         self.default_file_path = os.path.join(settings.PACKAGE_CONFIG_DIR, file_name)
         self.store = session.status("config_data")
-        self.redis_key = os.path.basename(file_name)  # Use file name as Redis key
+        self.store_key = os.path.basename(file_name)
         self._load_config()
 
     def _load_config(self):
-        """Load the configuration data from Redis first, then fallback to the filesystem if not found."""
+        """Load the configuration data from SQLite first, then fallback to the filesystem if not found."""
         try:
-            config_data = self.store.get(self.redis_key)
+            config_data = self.store.get(self.store_key)
             if config_data:
                 self.update(config_data)
                 return
-        except (redis.RedisError, json.JSONDecodeError) as e:
-            log.error(f"Warning: Failed to retrieve config from Redis. Reason: {e}")
+        except (store.StoreError, OSError, ValueError, json.JSONDecodeError) as e:
+            log.error(f"Warning: Failed to retrieve config from SQLite. Reason: {e}")
 
-        # If Redis retrieval fails, try loading from file
+        # If SQLite retrieval fails, try loading from file
         source_path = self.file_path if os.path.exists(self.file_path) else self.default_file_path
         if os.path.exists(source_path):
             try:
                 with open(source_path, "r", encoding="utf-8") as file:
                     if source_path.endswith(".json"):
                         self.update(json.load(file))  # Load JSON data
-                        r = self.store.set(self.redis_key, self)
+                        r = self.store.set(self.store_key, self)
                     else:
                         self._load_text_file(file)  # Load non-JSON format
             except json.JSONDecodeError:
@@ -54,13 +54,13 @@ class JSONConfig(dict):
         self["content"] = file.read()  # Store entire content as a string
 
     def save(self, write_file=True):
-        """Save the current config state to both the file and Redis."""
+        """Save the current config state to both the file and SQLite."""
         write_file and self.save_as(self.file_path)
         r = False
         try:
-            r = self.store.set(self.redis_key, self)
-        except redis.RedisError as e:
-            log.error(f"Warning: Failed to save config to Redis. Reason: {e}")
+            r = self.store.set(self.store_key, self)
+        except (store.StoreError, OSError, ValueError) as e:
+            log.error(f"Warning: Failed to save config to SQLite. Reason: {e}")
 
         return r
 
@@ -89,7 +89,7 @@ class JSONConfig(dict):
             self.save()  # Auto-save after deletion
 
     def reset(self):
-        """Reset the configuration file to an empty JSON object in both Redis and filesystem."""
+        """Reset the configuration file to an empty JSON object in both SQLite and filesystem."""
         self.clear()
         self.save()
 
@@ -118,3 +118,6 @@ def write_coords(coords, name="coords"):
     session.persist(f"{name}.y", "\n".join(y_list))
 
     return True
+
+
+

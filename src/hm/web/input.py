@@ -1,4 +1,4 @@
-"""GET/XML transport for the local Macro Recorder client."""
+﻿"""GET/XML transport for the local Macro Recorder client."""
 import codecs
 import hashlib
 import json
@@ -9,9 +9,9 @@ import sqlite3
 from xml.etree import ElementTree as ET
 
 from flask import Blueprint, Response, request
-from redis import RedisError
 
 from .. import playback, result, settings
+from ..utils import store
 from ..playback import CallbackError
 
 
@@ -72,17 +72,17 @@ def prepare(op, params, token, call):
     p = params.copy()
     directory = settings.INPUT_HTTP_DIR.resolve() / token
 
-    def name(key):
+    def name(key) -> str:
         s = p.pop(key, '')
         check(re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', s))
         return s
 
-    def value(key='value', slot='slot'):
+    def value(key='value', slot='slot') -> str:
         if slot in p:
             return slot_text(directory, call, p.pop(slot))
         s = p.pop(key, None)
         check(s is not None and re.fullmatch(r'[A-Za-z0-9._~-]{0,256}', s))
-        return s
+        return s if s is not None else ''
 
     def number(s):
         check(s.isascii() and s.isdecimal() and len(s) <= 18)
@@ -108,7 +108,7 @@ def prepare(op, params, token, call):
 
     set_name = p.pop('set', 'status') if op in {'day', 'stats', 'append', 'incr', 'complete'} else None
     check(set_name is None or set_name in SETS)
-    fields = dict(ok=1, operation=op)
+    fields: dict = dict(ok=1, operation=op)
     if op == 'action':
         s = value()
         # Never echo arbitrary slot text containing XML 1.0 control characters.
@@ -138,7 +138,7 @@ def prepare(op, params, token, call):
 
     def execute():
         fn(*args)  # 0 may mean success (zero listeners or an overwritten field)
-        return xml(**fields)
+        return xml(**fields), fields.get('value')
     return execute
 
 
@@ -167,5 +167,6 @@ def callback(operation):
         return response(reply)
     except CallbackError as exc:
         return response(xml(ok=0, error=exc.code), exc.status)
-    except (RedisError, OSError, sqlite3.Error, ValueError, TypeError):
+    except (store.StoreError, OSError, sqlite3.Error, ValueError, TypeError):
         return response(xml(ok=0, error='delivery_uncertain'), 503)
+

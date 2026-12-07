@@ -1,4 +1,4 @@
-"""Handles Titan battle automation with Redis tracking"""
+﻿"""Handles Titan battle automation with session tracking"""
 from ..heroes.hero import Hero
 from ...utils.data_model import DataModel
 
@@ -16,5 +16,6 @@ class Titan(Hero):
             return None
 
         return cls(slug_name, data)
+
 
 

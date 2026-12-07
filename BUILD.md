@@ -67,7 +67,7 @@ host directory instead when the cache must be shared with CI:
 
 The local build validates the `cli.exe` version, confirms that it contains an
 Authenticode signature, and runs `--help` against the executable payload in a
-disposable container. Redis logging is disabled only inside that smoke-test
+disposable container. Database logging is disabled only inside that smoke-test
 container. The build also prints SHA-256 hashes for the extracted artifacts.
 
 By default, Hyper-V isolated containers receive all host logical processors and

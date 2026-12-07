@@ -11,7 +11,7 @@ PACKAGE_CONFIG_DIR = PACKAGE_DIR / 'config'
 def get_app_dir():
     """Return the runtime root for source and compiled execution."""
     if IS_COMPILED:
-        return Path(__file__).resolve().parent.parent
+        return Path(sys.executable).resolve().parent
 
     source_root = PACKAGE_DIR.parents[1]
     if (source_root / 'pyproject.toml').is_file():
@@ -28,6 +28,8 @@ load_dotenv(os.path.join(BASE_DIR, '.env'))
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 APP_DIR = os.environ.get('HM_DIR', BASE_DIR)
 
+
+
 APP_GAME_URL = os.environ.get('HM_GAME_URL', "https://apps.facebook.com/mobaheroes/")
 
 # SECURITY WARNING: don't run with debug turned on in production!
@@ -38,6 +40,11 @@ RESOLUTION = os.environ.get('HM_RESOLUTION', "1440x900")
 APP_SHARE_DIR = os.environ.get('HM_SHARE_DIR', os.path.join(APP_DIR, "share"))  # "/z/persist"
 APP_DATA_DIR = os.environ.get('HM_DATA_DIR', os.path.join(APP_DIR, 'data'))
 APP_DATA_CACHE_DIR = os.environ.get('HM_DATA_CACHE_DIR', os.path.join(APP_SHARE_DIR, "session"))
+
+# Portable runtime state lives beside the executable (or repo in source mode).
+PROFILE_DIR = Path(os.environ.get('HM_PROFILE_DIR') or (APP_DATA_DIR + '/profile'))
+STATE_DB_PATH = PROFILE_DIR / 'state.db'
+JOBS_DB_PATH = PROFILE_DIR / 'jobs.db'
 
 #APP_LOG_FILE = os.environ.get('HM_LOG_FILE', os.path.join(APP_SHARE_DIR, "logs/herominer.log"))
 APP_LOG_FILE = os.environ.get('HM_LOG_FILE')
@@ -53,8 +60,7 @@ else:
     DEFAULT_CONFIG_DIR = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'HeroMiner' / 'config'
 APP_ACTIONS_CONFIG_DIR = os.environ.get('HM_CONFIG_DIR', str(DEFAULT_CONFIG_DIR))
 ACTION_DRIVER_LOCATION = os.path.normpath(os.environ.get('HM_DRIVER_PATH',
-                                                         os.path.join(APP_DATA_DIR, 'drivers',
-                                                                      "MacroRecorder/MacroRecorder.exe"))
+                                        "C:\\Program Files (x86)\\MacroRecorder\\MacroRecorder.exe")
                                           )
 ACTION_DRIVER_PLAY_TIMEOUT = int(os.environ.get('HM_DRIVER_PLAY_TIMEOUT', 700))
 ACTION_DRIVER_IDLE_CLOSE = int(os.environ.get('HM_DRIVER_IDLE_CLOSE', 180))
@@ -78,8 +84,6 @@ SELENIUM_DRIVER = {
     }
 }
 
-REDIS_URL = os.environ.get('HM_REDIS', "redis://localhost:6379/0")
-
 INPUT_HTTP_DIR = Path(os.environ.get('HM_INPUT_HTTP_DIR',
                       Path(os.environ['LOCALAPPDATA']) / 'HeroMiner' / 'input-http'))
 
@@ -88,7 +92,8 @@ INPUT_HTTP_DIR = Path(os.environ.get('HM_INPUT_HTTP_DIR',
 def check_settings():
     # # Ensure the directories exists
     paths = [
-        APP_DATA_DIR, APP_DATA_CACHE_DIR, APP_SOCIAL_DIR, SELENIUM_DRIVER['user_data_dir']
+        PROFILE_DIR, APP_DATA_DIR, APP_DATA_CACHE_DIR, APP_SOCIAL_DIR,
+        SELENIUM_DRIVER['user_data_dir']
     ]
     for path in paths:
         os.path.exists(path) or os.makedirs(path, exist_ok=True)

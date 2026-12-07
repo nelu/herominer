@@ -1,56 +1,57 @@
-from tests import require_integration
-
-require_integration()
-
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-import schedule
-
-from hm.game import game_stats
-from hm.game.tasks import schedule_game_tasks
-from hm.tasks.helper import schedule_from_config, execute_task, schedule_task, parse_tag_actions
-from hm.tasks.scheduler import check_idle
+from hm import jobs, settings
+from hm.tasks import helper
+from hm.utils import store
 
 
 class TasksTestCase(unittest.TestCase):
-    def test_execute_tasks(self):
-        schedule_task("test_execute_tasks",
-                      {
-                          "interval": "1 second",
-                          "once": True,
-                          "function": "game.guild.sanctuary.adventures.manager.join_or_start_adventure",
-                          "args": ["8"]
-                      })
-        schedule.run_all()
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(
+            settings,
+            PROFILE_DIR=self.root / 'profile',
+            STATE_DB_PATH=self.root / 'profile' / 'state.db',
+            JOBS_DB_PATH=self.root / 'profile' / 'jobs.db',
+        ))
+        store.reset_connections()
+        jobs._huey = None
+        jobs._periodic.clear()
+        helper.CONFIG.clear()
+        self.addCleanup(store.reset_connections)
 
-        self.assertEqual(True, False)
+    def test_execute_task(self):
+        calls = []
+        helper.set_task_config("test_execute_tasks", {
+            "function": lambda *args: calls.append(args),
+            "interval": "1 second",
+            "args": ["8"],
+        })
+        store.ensure_task_schedule("test_execute_tasks", 1)
+        helper.execute_task("test_execute_tasks")
+        self.assertEqual(calls, [("8",)])
+        self.assertEqual(helper.get_last_run_status("test_execute_tasks"), None)
 
     def test_parse_tags(self):
-        r = parse_tag_actions(["if:game.player.PlayerStats.has_gold"])
+        with patch.object(helper, 'run_package', return_value=True) as fn:
+            self.assertIs(helper.parse_tag_actions(["if:game.player.PlayerStats.has_gold"]), True)
+            fn.assert_called_once_with({'function': 'game.player.PlayerStats.has_gold'}, helper.log, False)
 
-        self.assertEqual(True, False)
-    def test_before_schedule(self):
-        schedule_task("test_execute_tasks_before",
-                      {
-                          "before": "01:00:00",
-                          "interval": "3 second",
-                          "once": False,
-                          "function": "game.game_is_open",
-                          "args": []
-                      })
-        schedule.run_all()
+    def test_time_window(self):
+        self.assertFalse(helper.within_window({"before": "00:00:00"}))
+        self.assertFalse(helper.within_window({"after": "23:59:59"}))
 
-        self.assertEqual(True, False)
-
-    def test_check_idle(self):
-        # schedule_game_tasks()
-        schedule_from_config({__name__: {
-            "function": lambda: print(f"from scheduled task"),
-            "interval": "24 hours"
-        }
+    def test_schedule_registers_periodic_task(self):
+        helper.schedule_task("test_periodic", {
+            "function": "game.game_is_open",
+            "interval": "1 hour",
         })
-        check_idle()
-        self.assertEqual(True, False)  # add assertion here
+        self.assertIn("test_periodic", helper.CONFIG)
+        self.assertIn("test_periodic", jobs._periodic)
+        self.assertIsNotNone(store.get_task_schedule("test_periodic"))
 
 
 if __name__ == '__main__':

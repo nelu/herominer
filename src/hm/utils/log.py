@@ -1,10 +1,9 @@
 import logging
 import os
 from logging.handlers import TimedRotatingFileHandler
-from rlh import RedisStreamLogHandler
 
 from ..settings import APP_LOG_FILE
-from .redis_helpers import redis_client
+from . import store
 
 # Create a log formatter
 log_formatter = logging.Formatter("%(asctime)s - [%(process)d] - %(levelname)s - [%(name)s] - %(message)s")
@@ -17,35 +16,39 @@ logfile_handler = None
 APP_LOG_VERBOSITY = 1
 
 
-def setLogging(log_file=None):
-    """Set up logging with a timed rotating file handler.
+class SqliteLogHandler(logging.Handler):
+    def emit(self, record):
+        try:
+            store.append_log(record.process, record.levelname, record.name, record.getMessage())
+        except Exception:
+            pass
 
-    Args:
-        log_file (str): Full path of the log file (e.g., "/var/logs/app.log").
-    """
+
+sqlite_handler = SqliteLogHandler()
+
+
+def setLogging(log_file=None):
+    """Set up logging with a timed rotating file handler."""
     global logfile_handler
 
     if log_file is not None:
-        # Extract directory from log file path
         logs_dir = os.path.dirname(log_file)
 
-        # Ensure the log directory exists
         if logs_dir and not os.path.exists(logs_dir):
             os.makedirs(logs_dir, exist_ok=True)
 
         if os.path.exists(logs_dir) and not os.path.isdir(log_file):
-            # ** Timed Rotating File Handler** (Logs to file)
             logfile_handler = TimedRotatingFileHandler(
                 filename=log_file,
-                when="midnight",  # Rotate daily at midnight
-                interval=1,  # Rotate every 1 day
-                backupCount=7,  # Keep last 7 days of logs
+                when="midnight",
+                interval=1,
+                backupCount=7,
                 encoding="utf-8",
-                utc=True  # Use UTC time for log rotation
+                utc=True
             )
 
             logfile_handler.setFormatter(log_formatter)
-            logfile_handler.suffix = "%Y-%m-%d"  # Log file name format: app.log.YYYY-MM-DD
+            logfile_handler.suffix = "%Y-%m-%d"
 
 
 def logger(name=None):
@@ -54,23 +57,20 @@ def logger(name=None):
     l = logging.getLogger(name)
 
     l.setLevel(level=APP_LOG_VERBOSITY * 10)
-    # ** Add handlers (console + file)**
-    l.addHandler(console_handler)
+    if not any(isinstance(handler, logging.StreamHandler) and not isinstance(handler, SqliteLogHandler)
+               for handler in l.handlers):
+        l.addHandler(console_handler)
 
-    if os.environ.get('HM_DISABLE_REDIS_LOGGING') != '1':
-        l.addHandler(RedisStreamLogHandler(
-            fields=['process', "levelname", 'name', "msg", "asctime"],
-            redis_client=redis_client,
-            channel_name="logs",
-            maxlen=30000))
+    if os.environ.get('HM_DISABLE_DB_LOGGING') != '1' and os.environ.get('HM_DISABLE_REDIS_LOGGING') != '1':
+        if sqlite_handler not in l.handlers:
+            l.addHandler(sqlite_handler)
 
-    logfile_handler and l.addHandler(logfile_handler)
+    if logfile_handler and logfile_handler not in l.handlers:
+        l.addHandler(logfile_handler)
 
-    # ** Prevent log duplication**
     l.propagate = False
 
     return l
 
 
 setLogging(APP_LOG_FILE)
-# root_logger = logger()

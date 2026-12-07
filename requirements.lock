@@ -1,4 +1,4 @@
-aioquic==1.2.0
+﻿aioquic==1.2.0
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
 asgiref==3.11.0
@@ -18,6 +18,7 @@ future==0.18.3
 h11==0.16.0
 h2==4.3.0
 hpack==4.2.0
+huey==3.5.4
 hyperframe==6.1.0
 idna==3.20
 itsdangerous==2.2.0
@@ -49,11 +50,8 @@ python-engineio==4.15.1
 python-socketio==5.18.1
 pytimeparse==1.1.8
 pywin32==310
-redis==5.2.1
-redis-logs==1.2.0
 requests==2.34.2
 ruamel.yaml==0.19.1
-schedule==1.2.2
 selenium==4.30.0
 selenium-wire-lw==3.0.2
 selenium-wire-undetected-chromedriver-lw==1.0.1
@@ -77,3 +75,4 @@ Werkzeug==3.1.9
 wsproto==1.3.2
 zstandard==0.25.0
 zstd==1.5.7.2
+

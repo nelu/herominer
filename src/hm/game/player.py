@@ -1,4 +1,4 @@
-"""Player profile, levels, energy, and hero management"""
+﻿"""Player profile, levels, energy, and hero management"""
 from . import game_stats
 from .heroes.stats import StatusData
 from ..utils.log import logger
@@ -15,7 +15,7 @@ class PlayerStats(StatusData):
 
     @staticmethod
     def set_artifact_coins(coins):
-        """Stores the player's artifact coins in Redis"""
+        """Stores the player's artifact coins in session state"""
 
         if coins is None:
             coins = 0
@@ -25,13 +25,13 @@ class PlayerStats(StatusData):
             cleaned = ''.join(filter(str.isdigit, coins))
 
             if not cleaned:
-                log.warning(f"🟡 Invalid coin string: {coins!r}")
+                log.warning(f"ðŸŸ¡ Invalid coin string: {coins!r}")
                 coins = 0
             else:
                 coins = int(cleaned)
 
         elif not isinstance(coins, int):
-            log.warning(f"🟡 Unexpected coin type: {type(coins)} → {coins!r}")
+            log.warning(f"ðŸŸ¡ Unexpected coin type: {type(coins)} â†’ {coins!r}")
             coins = 0
 
         return DATA.set('artifact_coins', coins)
@@ -49,7 +49,7 @@ class PlayerStats(StatusData):
 
     @staticmethod
     def set_skill_points(points):
-        """Stores the player's level in Redis"""
+        """Stores the player's level in session state"""
         return DATA.set('skill_points', points)
 
     @staticmethod
@@ -73,13 +73,13 @@ class PlayerStats(StatusData):
 
     @staticmethod
     def set_energy(level):
-        """Stores the player's energy in Redis"""
+        """Stores the player's energy in session state"""
         result = search("{count:d}", level)
         return DATA.set('energy', result and int(result['count']) or 0)
 
     @staticmethod
     def get_energy():
-        """Retrieves the player's energy from Redis"""
+        """Retrieves the player's energy from session state"""
         return DATA.get_count('energy')
 
     def has_energy(self, energy_threshold=200):
@@ -108,3 +108,5 @@ class PlayerStats(StatusData):
 
 
 player_stats = PlayerStats()
+
+

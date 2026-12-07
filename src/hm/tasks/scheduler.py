@@ -2,30 +2,31 @@
 
 import time
 
-import schedule
-
-from .. import settings
-from .helper import schedule_tasks, schedule_task
+from .. import jobs, settings
+from .helper import CONFIG_LOCK, get_configured_tasks, schedule_tasks, schedule_task
 from ..game import tasks, close_game, game_is_open
 from ..utils.events import run_handle_events, register_event
 from ..utils.service import check_shutdown
+from ..utils import store
 from ..utils.log import logger
+
 log = logger(__name__)
-from pytimeparse import parse
+
+_last_idle_check = 0.0
 
 
 def check_idle():
+    next_run = store.next_task_run()
+    if next_run is None:
+        return False
 
-    next_job_time = schedule.next_run()
-
-    if 0 < settings.ACTION_DRIVER_IDLE_CLOSE < next_job_time.timestamp() - time.time():
-        # proc = driver.is_running()
+    if 0 < settings.ACTION_DRIVER_IDLE_CLOSE < next_run - time.time():
         is_open = game_is_open()
 
         if is_open:
             log.info(
-                f"check_idle: Entering idle {settings.ACTION_DRIVER_IDLE_CLOSE}s. is_open: {is_open} Next job: {next_job_time}")
-            # proc:
+                f"check_idle: Entering idle {settings.ACTION_DRIVER_IDLE_CLOSE}s. "
+                f"is_open: {is_open} Next job: {next_run}")
             close_game()
             return True
 
@@ -46,7 +47,6 @@ def handle_schedule_task(data):
             log.warning(f"[schedule_task] Missing required fields: {data}")
             return
 
-        # Compose the config dict
         config = {
             "function": function,
             "interval": interval,
@@ -54,19 +54,23 @@ def handle_schedule_task(data):
             "once": once
         }
 
-        # Use existing schedule_task function
         schedule_task(task_name, config)
 
     except Exception as e:
         log.exception(f"[schedule_task] Failed to schedule task: {e}")
 
+
 def keep_running():
+    global _last_idle_check
+
     if check_shutdown():
         log.warning("Shutdown received")
         return False
 
-    # settings.ACTION_DRIVER_IDLE_CLOSE
-    int(time.time()) % parse("2 minutes") == 0 and check_idle()
+    now = time.monotonic()
+    if now - _last_idle_check >= 60:
+        _last_idle_check = now
+        check_idle()
 
     return True
 
@@ -79,23 +83,29 @@ def run_scheduled_tasks():
 
     tasks.schedule_game_tasks()
 
-    # some generic internal tasks
     schedule_tasks({
         "hourly": {
             "function": HourlyTasks,
-            "interval": "1 hour",  # Run every 1 hour,
+            "interval": "1 hour",
         },
         "daily": {
             "function": DailyTasks,
             "interval": "1 day",
         }
     })
+
+    with CONFIG_LOCK:
+        active = list(get_configured_tasks().keys())
+    store.prune_task_schedules(active)
+
+    jobs.enqueue_initial_due()
+    consumer = jobs.DaemonConsumer(jobs.get_huey(), workers=1, worker_type='thread')
+    consumer.start()
     log.info("Multi-task scheduler started...")
 
-    schedule.run_all()
-
-    while keep_running():
-        schedule.run_pending()
-        run_handle_events()  # ⬅️ now also checks for shutdown
-
-        time.sleep(1)
+    try:
+        while keep_running():
+            run_handle_events()
+            time.sleep(1)
+    finally:
+        consumer.stop()

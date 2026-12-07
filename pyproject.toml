@@ -9,6 +9,7 @@ description = "Hero Wars desktop and browser automation application"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "certifi==2026.10.23",
+    "blinker==1.9.0",
     "Flask==3.0.3",
     "Flask-SocketIO==5.7.0",
     "Jinja2==3.1.6",
@@ -20,9 +21,7 @@ dependencies = [
     "python-dotenv==1.1.0",
     "pytimeparse==1.1.8",
     "pywin32==310",
-    "redis==5.2.1",
-    "redis-logs==1.2.0",
-    "schedule==1.2.2",
+    "huey==3.5.4",
     "selenium==4.30.0",
     "selenium-wire-lw==3.0.2",
     "selenium-wire-undetected-chromedriver-lw==1.0.1",

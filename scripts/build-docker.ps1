@@ -514,7 +514,7 @@ try {
             $smokeArgs += @('--cpu-count', '2', '--memory', '4g')
         }
         $smokeArgs += @(
-            '--env', 'HM_DISABLE_REDIS_LOGGING=1',
+            '--env', 'HM_DISABLE_DB_LOGGING=1',
             '--mount', "type=bind,source=$repoRoot,target=C:\app,readonly",
             '--mount', "type=bind,source=$($staging.FullName),target=C:\artifacts,readonly",
             $ToolingImage,

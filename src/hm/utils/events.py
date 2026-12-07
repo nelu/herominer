@@ -1,34 +1,47 @@
+import threading
 import time
-import json
-from .redis_helpers import redis_client as redis
+
+from . import store
 from .service import check_shutdown
 
 EVENT_HANDLERS = {}
-pubsub = redis.pubsub(ignore_subscribe_messages=True)
+_handlers_lock = threading.RLock()
+_cursor = None
+_cursor_lock = threading.Lock()
+
+
+def _ensure_subscription():
+    global _cursor
+    with _cursor_lock:
+        if _cursor is None:
+            _cursor = store.max_event_id()
+        return _cursor
+
+
+def _advance(after_id):
+    with _cursor_lock:
+        global _cursor
+        if _cursor is None or after_id > _cursor:
+            _cursor = after_id
+
 
 def register_event(event_type, handler):
-    """
-    Register a handler function for a specific Redis event type.
-    Automatically subscribes to the channel.
-    """
-    if event_type not in EVENT_HANDLERS:
-        EVENT_HANDLERS[event_type] = []
-        pubsub.subscribe(event_type)
-    EVENT_HANDLERS[event_type].append(handler)
+    _ensure_subscription()
+    with _handlers_lock:
+        handlers = EVENT_HANDLERS.setdefault(event_type, [])
+        if handler not in handlers:
+            handlers.append(handler)
+
 
 def unregister_event(event_type, handler):
-    """
-    Optionally unregister a specific handler.
-    """
-    if event_type in EVENT_HANDLERS:
-        EVENT_HANDLERS[event_type] = [h for h in EVENT_HANDLERS[event_type] if h != handler]
-        if not EVENT_HANDLERS[event_type]:
-            del EVENT_HANDLERS[event_type]
+    with _handlers_lock:
+        if event_type in EVENT_HANDLERS:
+            EVENT_HANDLERS[event_type] = [h for h in EVENT_HANDLERS[event_type] if h != handler]
+            if not EVENT_HANDLERS[event_type]:
+                del EVENT_HANDLERS[event_type]
+
 
 def one_time_handler(event_type, handler):
-    """
-    Register a handler that automatically unregisters itself after being called once.
-    """
     def wrapper(data):
         try:
             handler(data)
@@ -37,81 +50,58 @@ def one_time_handler(event_type, handler):
     register_event(event_type, wrapper)
     return wrapper
 
-def poll_event(event_type, handler=None):
-    """
-    Polls Redis pubsub once. If an event matching event_type is found, calls handler.
-    Returns the data if event matched, otherwise None.
-    """
-    message = pubsub.get_message()
-    if message and message["type"] == "message":
+
+def _dispatch(event_type, data):
+    with _handlers_lock:
+        handlers = list(EVENT_HANDLERS.get(event_type, ()))
+    for handler in handlers:
         try:
-            payload = json.loads(message["data"])
-            if payload.get("event") == event_type:
-                data = payload.get("data", {})
-                if handler:
-                    handler(data)
-                return data
-        except Exception as e:
-            print(f"[poll_event] Error: {e}")
+            handler(*data) if isinstance(data, (list, tuple)) else handler(data)
+        except Exception as err:
+            print(f"[events] handler error: {err}")
+
+
+def poll_event(event_type, handler=None):
+    after = _ensure_subscription()
+    rows = store.read_events(after, 1)
+    if not rows:
+        return None
+    event_id, channel, data = rows[0]
+    _advance(event_id)
+    if channel == event_type:
+        handler and _dispatch(channel, data)
+        return data
     return None
 
-def on_event(event_type, handler=None, timeout=None):
-    """
-    Blocking wait for a specific event. Returns the event data or None on timeout.
-    """
-    local_pubsub = redis.pubsub(ignore_subscribe_messages=True)
-    local_pubsub.subscribe(event_type)
 
+def on_event(event_type, handler=None, timeout=None):
+    after = store.max_event_id()
     start_time = time.time()
 
     while True:
-        message = local_pubsub.get_message()
-        if message and message["type"] == "message":
-            try:
-                payload = json.loads(message["data"])
-                if payload.get("event") == event_type:
-                    data = payload.get("data", {})
-                    if handler:
-                        handler(data)
-                    local_pubsub.close()
-                    return data
-            except Exception as e:
-                print(f"[on_event] Error: {e}")
+        rows = store.read_events(after, 100)
+        for event_id, channel, data in rows:
+            after = event_id
+            if channel == event_type:
+                handler and _dispatch(channel, data)
+                return data
 
         if timeout and (time.time() - start_time) > timeout:
-            local_pubsub.close()
             return None
 
-        time.sleep(0.25)
+        time.sleep(0.1)
+
 
 def run_handle_events():
-    """
-    Poll Redis for any registered events and dispatch them.
-    Also calls check_shutdown() for global shutdown checks.
-    """
-    message = pubsub.get_message()
-    if message and message["type"] == "message":
-        try:
-            payload = json.loads(message["data"])
-            event_type = payload.get("event")
-            data = payload.get("data", [])
+    _ensure_subscription()
+    after = _cursor or 0
+    rows = store.read_events(after, 100)
+    for event_id, channel, data in rows:
+        _advance(event_id)
+        _dispatch(channel, data)
 
-            for handler in EVENT_HANDLERS.get(event_type, []):
-                handler(*data)
-
-        except Exception as e:
-            print(f"[run_handle_events] Error: {e}")
-
-    # Passive shutdown trigger or service signal hook
     check_shutdown()
 
 
 def publish_event(event_type, data):
-    """
-    Publish an event with structured data.
-    """
-    message = {
-        "event": event_type,
-        "data": data
-    }
-    return redis.publish(event_type, json.dumps(message))
+    return store.append_event(event_type, data)

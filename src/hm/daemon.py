@@ -1,4 +1,4 @@
-"""Core game mechanics and logic with Redis storage"""
+"""Core game mechanics and logic with SQLite-backed state"""
 import signal
 
 from . import state
@@ -19,7 +19,7 @@ httpserver = SocketIOWebServer()
 def start():
     from .tasks import scheduler
 
-    #signal.signal(signal.SIGINT, signal_shutdown)  # Handle Ctrl+C (SIGINT)
+    signal.signal(signal.SIGINT, signal_shutdown)  # Handle Ctrl+C (SIGINT)
     signal.signal(signal.SIGTERM, signal_shutdown)  # Handle termination (SIGTERM)
 
     # Start server in background

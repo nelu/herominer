@@ -1,15 +1,15 @@
-"""Handles prioritized hero upgrades based on user-defined order"""
+﻿"""Handles prioritized hero upgrades based on user-defined order"""
 from ...utils.session import write, read_session
 
-# Configurable priority list stored in Redis
+# Configurable priority list stored in session state
 HERO_UPGRADE_PRIORITY_KEY = "hero_upgrade_priority"
 
 def set_hero_upgrade_priority(priority_list):
-    """Stores hero upgrade priority list in Redis"""
+    """Stores hero upgrade priority list in session state"""
     write(HERO_UPGRADE_PRIORITY_KEY, priority_list)
 
 def get_hero_upgrade_priority():
-    """Retrieves hero upgrade priority list from Redis"""
+    """Retrieves hero upgrade priority list from session state"""
     return read_session(HERO_UPGRADE_PRIORITY_KEY) or []
 
 def upgrade_heroes():
@@ -34,3 +34,6 @@ def upgrade_heroes():
             write(f"hero:{hero}:artifacts", available_artifacts - 1)
 
         print(f"Checked {hero} for upgrades. Resources spent accordingly.")
+
+
+

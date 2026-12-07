@@ -78,7 +78,7 @@ try:
 except Exception:
     pass
 try:
-    import flask, jinja2, redis, requests, socketio  # noqa: F401
+    import flask, jinja2, huey, requests, socketio  # noqa: F401
 except Exception:
     pass
 """

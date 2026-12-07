@@ -1,4 +1,4 @@
-"""Handles completing daily and event quests with Redis storage"""
+﻿"""Handles completing daily and event quests with session storage"""
 from ..driver import JSONConfig
 from .guild.sanctuary import summon_pets, summon_count
 from .lobby import airship
@@ -159,3 +159,4 @@ def complete_daily_quests():
 
     # Return to the main lobby
     back_to_lobby()
+

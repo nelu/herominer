@@ -1,5 +1,4 @@
-import os
-import json
+﻿import os
 import multiprocessing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -12,9 +11,9 @@ from urllib.request import urlopen
 from xml.etree import ElementTree as ET
 
 from flask import Flask
-from redis.exceptions import ConnectionError
 
 from hm import playback, result, settings
+from hm.utils import store
 from hm.web.input import input_api
 
 
@@ -23,7 +22,10 @@ def serve_callbacks(root, ready):
     from werkzeug.serving import make_server
     from hm.web import WebServer
     with patch.multiple(settings, INPUT_HTTP_DIR=root/'runs',
-                        APP_DATA_CACHE_DIR=root, APP_ACTIONS_CONFIG_DIR=str(root)):
+                        APP_DATA_CACHE_DIR=root, APP_ACTIONS_CONFIG_DIR=str(root),
+                        PROFILE_DIR=root/'profile',
+                        STATE_DB_PATH=root/'profile'/'state.db',
+                        JOBS_DB_PATH=root/'profile'/'jobs.db'):
         with make_server('127.0.0.1', 0, WebServer().app) as server:
             ready.send(server.server_port)
             ready.close()
@@ -35,7 +37,12 @@ class CallbackCase(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.multiple(settings, INPUT_HTTP_DIR=self.root / 'runs',
                                         APP_DATA_CACHE_DIR=self.root, APP_ACTIONS_CONFIG_DIR=str(self.root),
+                                        PROFILE_DIR=self.root / 'profile',
+                                        STATE_DB_PATH=self.root / 'profile' / 'state.db',
+                                        JOBS_DB_PATH=self.root / 'profile' / 'jobs.db',
                                         ACTION_DRIVER_LOCATION=str(self.root / 'nonexistent-test-player.exe')))
+        store.reset_connections()
+        self.addCleanup(store.reset_connections)
         self.app = Flask(__name__)
         self.app.register_blueprint(input_api, url_prefix='/api/v1/input')
 
@@ -104,7 +111,7 @@ class InputHttpTests(CallbackCase):
 
     def test_slot_encoding_xpath_and_partial_failure(self):
         token = self.start_run()
-        text = 'A&B + 50% <#1> Ω\\n\r\n'
+        text = 'A&B + 50% <#1> Î©\\n\r\n'
         (settings.INPUT_HTTP_DIR/token/'slot-finish-1.txt').write_bytes(text.encode('utf-16'))
         with patch.object(result, 'action', return_value=0) as fn:
             r = self.request(f'action?run={token}&call=finish&slot=1')
@@ -114,19 +121,16 @@ class InputHttpTests(CallbackCase):
         token = self.start_run()
         url = f'action?run={token}&call=c&value=0'
         with patch.object(result, 'write', return_value=True) as written, \
-                patch.object(result, 'publish_event', side_effect=ConnectionError()):
+                patch.object(result, 'publish_event', side_effect=store.StoreError()):
             self.assertEqual(self.request(url).status_code, 503)
             self.assertEqual(ET.fromstring(self.request(url).data).findtext('error'), 'delivery_uncertain')
             written.assert_called_once_with('macro_result', 0)
 
 
-@unittest.skipUnless(os.environ.get('HM_CALLBACK_TEST_REDIS') and
-                     os.environ.get('HM_CALLBACK_TEST_REDIS') == settings.REDIS_URL,
-                     'Set HM_REDIS and HM_CALLBACK_TEST_REDIS to a disposable Redis instance')
-class InputRedisTests(CallbackCase):
-    def test_real_redis_and_driver(self):
-        from hm.utils.redis_helpers import redis_client as redis
-        self.assertEqual(redis.dbsize(), 0, 'Use a fresh standalone Redis instance')
+@unittest.skipUnless(os.environ.get('HM_RUN_INTEGRATION_TESTS') == '1',
+                     'Set HM_RUN_INTEGRATION_TESTS=1 to run the live driver round trip')
+class InputDriverTests(CallbackCase):
+    def test_real_store_and_driver(self):
         from hm.driver.macrorecorder import MacroRecorderDriver
         driver = MacroRecorderDriver()
         process = Mock(pid=123)
@@ -166,10 +170,10 @@ class InputRedisTests(CallbackCase):
             def launch(_):
                 token = claim()
                 self.assertIs(driver.play_action('example'), False)  # busy, no second launch
-                before = redis.get('macro_result')
+                before = store.get_value('macro_result')
                 late = self.request(f'action?run={tokens[-2]}&call=end&value=late')
                 self.assertEqual(late.status_code, 409)
-                self.assertEqual(redis.get('macro_result'), before)
+                self.assertEqual(store.get_value('macro_result'), before)
                 r = get_xml(f'action?run={token}&call=end&value={outcome}')
                 self.assertEqual(r.findtext('value'), str(outcome))
                 return process
@@ -178,7 +182,7 @@ class InputRedisTests(CallbackCase):
                 actual = driver.play_action('example', timeout=3)
             self.assertIs(type(actual), type(outcome))
             self.assertEqual(actual, outcome)
-            self.assertEqual(redis.get('macro_result'), json.dumps(outcome))
+            self.assertEqual(store.get_value('macro_result'), outcome)
 
         token = self.start_run()
 
@@ -188,20 +192,21 @@ class InputRedisTests(CallbackCase):
 
         from hm.utils.session import daily, status
         send('day', 'set=status&k1=tower-level&v1=01', 'd')
-        self.assertGreater(redis.ttl(f'status:{date.today()}'), 172790)
+        self.assertGreater(store.hash_ttl(f'status:{date.today()}'), 172790)
         send('complete', 'name=tower-battles', 'flag')
         self.assertTrue(daily().is_complete('tower-battles'))
         send('incr', 'name=tower-level&amount=2', 'i')
         send('incr', 'name=tower-level&amount=2', 'i')
         self.assertEqual(daily().get('tower-level'), 3)
         send('out', 'name=is_on_main_screen&value=0', 'o')
-        self.assertEqual(redis.get('is_on_main_screen'), '"0"')
+        self.assertEqual(store.get_value('is_on_main_screen'), '0')
         send('stats', 'set=hero&k1=skins&v1=old', 's1')
         send('stats', 'set=hero&k1=skins&v1=base', 's2')
-        text = 'A&B + 50% #1\\n\nΩ'
+        text = 'A&B + 50% #1\\n\nÎ©'
         (settings.INPUT_HTTP_DIR/token/'slot-a-1.txt').write_text(text, encoding='utf-8', newline='')
         send('append', 'set=hero&name=skins&slot=1', 'a')
         send('append', 'set=hero&name=skins&slot=1', 'a')
         self.assertEqual(status('hero').get('skins'), 'base' + text)
         send('file', 'k1=onefile.txt&v1=12x34', 'f')
         self.assertEqual((self.root/'onefile.txt').read_bytes(), b'12x34')
+

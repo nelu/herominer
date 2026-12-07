@@ -1,15 +1,13 @@
-import os
+﻿import os
 import subprocess
 import time
-import json
 
 import pyperclip
 import re
 
-from .. import playback, result, settings, state
+from .. import playback, settings, state
 from .config import write_coords
 from ..utils import session
-from ..utils.redis_helpers import redis_client
 from ..utils.events import run_handle_events
 from ..utils.log import logger
 
@@ -136,11 +134,7 @@ class MacroRecorderDriver:
             text=True
         )
 
-    def handle_exit_flag(self, data):
-        self.exit_result = data
-        log.info(f"handle_exit_flag: received exit_flag with data: {data}")
-
-    def play_action(self, action="0_close_browser", timeout=900):
+    def play_action(self, action="0_close_browser", timeout: float = 900):
         if state.STOP_SIGNALED:
             return False
 
@@ -150,32 +144,22 @@ class MacroRecorderDriver:
             log.warning('play_action: %s', exc.code)
             return False
 
-        listener = None
         launched = False
         completed = False
         try:
             self.write_run_inputs(self.run_inputs)
             run_handle_events()
             self.exit_result = None
-            # A fresh subscription cannot inherit queued completions from an old playback.
-            listener = redis_client.pubsub()
-            listener.subscribe(result.PLAY_RESULT)
-            ack = listener.get_message(timeout=5)
-            if not ack or ack['type'] != 'subscribe':
-                raise RuntimeError('Macro result listener was not ready')
             playback.arm(token)
             self.process = self.play_file(action)
             launched = True
             start_time = time.monotonic()
 
-            while self.exit_result is None:
+            while not completed:
                 run_handle_events()
-                msg = listener.get_message()
-                if msg and msg['type'] == 'message':
-                    payload = json.loads(msg['data'])
-                    if payload['event'] == result.PLAY_RESULT:
-                        self.handle_exit_flag(*payload['data'])
-                if self.exit_result is not None:
+                run_state, value = playback.get_run(token)
+                if run_state == 'finished':
+                    self.exit_result = value
                     break
 
                 elapsed_time = time.monotonic() - start_time
@@ -198,8 +182,6 @@ class MacroRecorderDriver:
                     or self.exit_result)
 
         finally:
-            if listener:
-                listener.close()
             playback.revoke(token)
             if launched and not completed:
                 self._terminate_playback()  # failure intentionally leaves 'stopping' in place
@@ -208,8 +190,9 @@ class MacroRecorderDriver:
     def _terminate_playback(self):
         """The -play process can hand off to a resident player. Wait for both."""
         import psutil
-        self.process.terminate()
-        self.process.wait(timeout=5)
+        if self.process is not None:
+            self.process.terminate()
+            self.process.wait(timeout=5)
         executable = os.path.normcase(os.path.abspath(settings.ACTION_DRIVER_LOCATION))
         for proc in psutil.process_iter(['name']):
             if os.path.normcase(proc.info['name'] or '') != os.path.basename(executable):
@@ -220,3 +203,4 @@ class MacroRecorderDriver:
                     proc.wait(timeout=5)
             except psutil.NoSuchProcess:
                 pass
+

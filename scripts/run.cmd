@@ -3,9 +3,6 @@
 :: wait for system to bootup
 timeout /t 40
 
-:: storage engine
-:: wsl -- bash -c "nohup /usr/bin/redis-server 0.0.0.0:6379"
-wsl --exec dbus-launch true
 
 :: use custom preferences for brave
 :: fix bug which files grows
@@ -25,6 +22,6 @@ FOR /D %%p IN ("%APP_DIR%\*.*") DO rmdir "%%p" /s /q
 
 "%~dp0\cli.exe" daemon start
 
-:: "%~dp0\app.exe" --log-file "z:\herowars\logs\herominer.log" --driver-path "m:\driver\MacroRecorder\MacroRecorder.exe" --data-dir "m:\data" --share-dir "m:\persist" daemon start
+:: "%~dp0\app.exe" --log-file "z:\herowars\logs\herominer.log" --data-dir "m:\data" --share-dir "m:\persist" daemon start
 
 pause

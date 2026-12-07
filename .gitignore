@@ -10,6 +10,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+.nuitka-cache/
 .coverage
 htmlcov/
 .idea/
@@ -22,3 +23,5 @@ data/drivers/
 data/*.7z
 data/*.rar
 scripts/*.img
+/data/1440x900
+data/profile

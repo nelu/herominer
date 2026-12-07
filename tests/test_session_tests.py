@@ -1,56 +1,39 @@
-from tests import require_integration
-
-require_integration()
-
-import json
-import unittest
+import tempfile
 import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from hm.driver.config import write_coords
-from hm.utils import session
-from hm.utils.session import has_event
-
-
-class MyTestCase(unittest.TestCase):
-    def test_event_pool_listen(self):
-        event = None
-        while not event:
-            event = has_event('action')
-            print(event)
-            time.sleep(1)
+from hm import settings
+from hm.utils import session, store
 
 
+class SessionStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(
+            settings,
+            PROFILE_DIR=self.root / 'profile',
+            STATE_DB_PATH=self.root / 'profile' / 'state.db',
+            JOBS_DB_PATH=self.root / 'profile' / 'jobs.db',
+        ))
+        store.reset_connections()
+        self.addCleanup(store.reset_connections)
 
-    def test_event_listen(self):
-        pubsub = session.storage.redis_client.pubsub()
-        pubsub.subscribe("action")
-        for message in pubsub.listen():
-            if message["type"] == "message":
-                try:
-                    payload = json.loads(message["data"])
-                    print(payload["event"], payload.get("data", {}))
-                except Exception as e:
-                    print(f"Error processing event: {e}")
-
-    def session_write(self):
+    def test_session_write_exists_and_mtime(self):
+        self.assertFalse(session.has_session('end-value'))
         session.write('end-value', 1)
-        self.assertEqual(int(session.read_session('end-value')), 1)  # add assertion here
+        self.assertTrue(session.has_session('end-value'))
+        self.assertEqual(int(session.read_session('end-value')), 1)
+        self.assertLessEqual(abs(time.time() - session.read_session_mtime('end-value')), 2)
 
-    def test_exists(self):
-        self.session_write()
-        self.assertEqual(session.has_session('end-value'), True)  # add assertion here
+    def test_daily_hash_expiry(self):
+        from datetime import datetime
+        session.daily().set('tower-level', 3)
+        key = f"status:{datetime.now().strftime('%Y-%m-%d')}"
+        self.assertGreater(store.hash_ttl(key), 48 * 60 * 60 - 5)
+        self.assertEqual(session.daily().get('tower-level'), 3)
 
-    def test_get_write_time(self):
-        self.session_write()
-        then = time.time()
-        session.conn.set(name='end-value', value=1)
-
-        self.assertEqual(round(session.read_session_mtime('end-value'), -1), round(then, -1))  # add assertion here
-
-def run_tests():
-    unittest.main()
 
 if __name__ == '__main__':
-    run_tests()
-
-
+    unittest.main()

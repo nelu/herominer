@@ -3,3 +3,4 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.Dockerfile text eol=lf
+docs/macro-inventory/**/*.csv text eol=lf
