@@ -311,7 +311,7 @@ try {
 
     $releaseDir = Join-Path $repoRoot 'release'
     New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
-    foreach ($artifact in @('cli.exe', 'input.exe', 'run.cmd')) {
+    foreach ($artifact in @('cli.exe', 'run.cmd')) {
         $destination = Join-Path $releaseDir $artifact
         Invoke-Docker -Arguments @('cp', "${containerName}:/build/release/$artifact", $destination)
     }
@@ -322,7 +322,7 @@ try {
         throw "cli.exe version '$cliFileVersion' does not match requested version '$AppVersion'."
     }
 
-    foreach ($artifact in @('cli.exe', 'input.exe')) {
+    foreach ($artifact in @('cli.exe')) {
         $artifactPath = Join-Path $releaseDir $artifact
         $signature = Get-AuthenticodeSignature -LiteralPath $artifactPath
         if ($signature.SignatureType -ne 'Authenticode' -or -not $signature.SignerCertificate) {
@@ -332,7 +332,7 @@ try {
     }
 
     $runCommand = Get-Content -LiteralPath (Join-Path $releaseDir 'run.cmd') -Raw
-    foreach ($reference in @('input.exe', 'cli.exe')) {
+    foreach ($reference in @('cli.exe')) {
         if ($runCommand -notmatch [regex]::Escape($reference)) {
             throw "run.cmd does not reference $reference."
         }
@@ -349,7 +349,7 @@ try {
     )
 
     Get-FileHash -Algorithm SHA256 -LiteralPath (
-        @('cli.exe', 'input.exe', 'run.cmd') | ForEach-Object { Join-Path $releaseDir $_ }
+        @('cli.exe', 'run.cmd') | ForEach-Object { Join-Path $releaseDir $_ }
     ) | ForEach-Object { Write-Host "$($_.Path): $($_.Hash)" }
 }
 catch {

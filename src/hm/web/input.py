@@ -146,7 +146,6 @@ def prepare(op, params, token, call):
 def callback(operation):
     try:
         check(request.method == 'GET', 'get_required', 405)
-        check(settings.INPUT_HTTP_ENABLED, 'disabled', 404)
         check(request.remote_addr == '127.0.0.1' and request.host.split(':')[0] == '127.0.0.1'
               and not request.headers.get('Origin') and not request.headers.get('X-Forwarded-For')
               and request.headers.get('Sec-Fetch-Site') in (None, 'none'), 'local_only', 403)

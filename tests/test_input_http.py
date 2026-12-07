@@ -22,7 +22,7 @@ def serve_callbacks(root, ready):
     """Spawned process: exercise the real app registration and local HTTP boundary."""
     from werkzeug.serving import make_server
     from hm.web import WebServer
-    with patch.multiple(settings, INPUT_HTTP_ENABLED=True, INPUT_HTTP_DIR=root/'runs',
+    with patch.multiple(settings, INPUT_HTTP_DIR=root/'runs',
                         APP_DATA_CACHE_DIR=root, APP_ACTIONS_CONFIG_DIR=str(root)):
         with make_server('127.0.0.1', 0, WebServer().app) as server:
             ready.send(server.server_port)
@@ -33,7 +33,7 @@ def serve_callbacks(root, ready):
 class CallbackCase(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.multiple(settings, INPUT_HTTP_ENABLED=True, INPUT_HTTP_DIR=self.root / 'runs',
+        self.enterContext(patch.multiple(settings, INPUT_HTTP_DIR=self.root / 'runs',
                                         APP_DATA_CACHE_DIR=self.root, APP_ACTIONS_CONFIG_DIR=str(self.root),
                                         ACTION_DRIVER_LOCATION=str(self.root / 'nonexistent-test-player.exe')))
         self.app = Flask(__name__)

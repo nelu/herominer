@@ -19,13 +19,9 @@ set "APP_DIR=c:\hm"
 del /q "%APP_DIR%\*"
 FOR /D %%p IN ("%APP_DIR%\*.*") DO rmdir "%%p" /s /q
 
-:: unpack to input cli
-"%~dp0\input.exe"
-
 :: start app
 :: set HM_LOG_FILE=z:\share\logs\herominer.log
 :: set HM_CONFIG_DIR=z:\data\config
-set HM_ENTRYPOINT_PATH=%APP_DIR%\cli\input.exe
 
 "%~dp0\cli.exe" daemon start
 

@@ -43,8 +43,6 @@ APP_DATA_CACHE_DIR = os.environ.get('HM_DATA_CACHE_DIR', os.path.join(APP_SHARE_
 APP_LOG_FILE = os.environ.get('HM_LOG_FILE')
 APP_LOG_VERBOSITY = os.environ.get('HM_VERBOSITY', 1)
 APP_SOCIAL_DIR = os.path.join(APP_SHARE_DIR, "social")
-APP_ACTIONS_ENTRYPOINT_PATH = os.environ.get('HM_ENTRYPOINT_PATH',
-                                             getattr(sys, 'frozen', False) and sys.executable or "c:\\hm\\cli\\input.exe")
 APP_ACTIONS_DIR = os.path.join(APP_DATA_DIR, RESOLUTION)
 #APP_ACTIONS_CONFIG_DIR = os.path.join(APP_DATA_DIR, 'config')
 if IS_COMPILED:
@@ -82,7 +80,6 @@ SELENIUM_DRIVER = {
 
 REDIS_URL = os.environ.get('HM_REDIS', "redis://localhost:6379/0")
 
-INPUT_HTTP_ENABLED = os.environ.get('HM_INPUT_HTTP') == '1'
 INPUT_HTTP_DIR = Path(os.environ.get('HM_INPUT_HTTP_DIR',
                       Path(os.environ['LOCALAPPDATA']) / 'HeroMiner' / 'input-http'))
 

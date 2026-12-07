@@ -27,9 +27,8 @@ the base image is selected per host instead of being hardcoded.
 - A temporary container runs `build.nuitka.sh` with an explicit CPU count and
   memory allocation. This avoids the two-vCPU and 1 GiB defaults of a Hyper-V
   isolated container.
-- The script copies `cli.exe`, `input.exe`, and `run.cmd` to `release/`, validates
-  them locally in a disposable container, then removes the successful build
-  container.
+- The script copies `cli.exe` and `run.cmd` to `release/`, validates them locally
+  in a disposable container, then removes the successful build container.
 
 Python dependencies are copied and installed before the rest of the source, so
 normal source changes do not invalidate the dependency layer.
@@ -45,19 +44,18 @@ This produces:
 - `herominer:builder-py313-1809` (base image)
 - `herominer:app-1809` (dependency/source image)
 - `release/cli.exe`
-- `release/input.exe`
 - `release/run.cmd`
 
-For the distinction between the `input.exe` installer and the callback executable
-it installs, see the [input callback contract and versioned macro inventory](docs/input-callbacks.md).
+Recordings send their callbacks through the daemon's always-on HTTP API; the
+legacy `input.exe` installer is no longer built or shipped. See the
+[GET/XML playback callback contract](docs/input-http.md).
 
 On Windows 11/Server 2022+ the default tags end in `-ltsc2022` instead.
 
-The local build validates the `cli.exe` version, confirms that both executables
-contain Authenticode signatures, tests the `input.exe` SFX archive, and runs
-`--help` against both executable payloads in a disposable container. Redis
-logging is disabled only inside that smoke-test container. The build also prints
-SHA-256 hashes for the extracted artifacts.
+The local build validates the `cli.exe` version, confirms that it contains an
+Authenticode signature, and runs `--help` against the executable payload in a
+disposable container. Redis logging is disabled only inside that smoke-test
+container. The build also prints SHA-256 hashes for the extracted artifacts.
 
 By default, the Nuitka container receives all host logical processors and half
 of the host's physical memory. Override these values when the host must retain
@@ -112,14 +110,12 @@ reduction.
 
 | Target | Cold build | Warm build | Warm cache result |
 | --- | ---: | ---: | --- |
-| `input.exe` | 7m 37s | 5m 42s | 249 hits, 0 misses |
 | `cli.exe` | 19m 11s | 9m 07s | 1,194 hits, 0 misses |
-| Total Nuitka stage | 26m 48s | 15m 12s | 1,443 hits, 0 misses |
 
-The generated onefile bootstrap is a separate single-file compilation and had
-one miss. After changing one Python module, the next build retained 248/249 hits
-for `input.exe` and 1,193/1,194 hits for `cli.exe`, confirming that unchanged
-translation units remain cached.
+The historical measurement above also built a now-removed `input.exe` target.
+The generated onefile bootstrap is a separate single-file compilation and had one
+miss. After changing one Python module, the next build retained 1,193/1,194 hits
+for `cli.exe`, confirming that unchanged translation units remain cached.
 
 ## Useful options
 

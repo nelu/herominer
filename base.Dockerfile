@@ -27,7 +27,3 @@ SHELL ["bash.exe", "c:\\wsh.sh"]
 RUN python.exe -m pip install -r /c/build/requirements.lock \
     && python.exe -m pip install "Nuitka==4.3.5" \
     && python.exe -m pip check
-
-
-
-ENV SEVEN_ZIP="/c/Program Files/7-Zip/7z.exe"

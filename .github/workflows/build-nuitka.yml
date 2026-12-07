@@ -52,7 +52,6 @@ jobs:
         run: |
           $releaseFiles = @(
             ".\release\cli.exe",
-            ".\release\input.exe",
             ".\release\run.cmd"
           )
           foreach ($file in $releaseFiles) {

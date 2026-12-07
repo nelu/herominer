@@ -31,7 +31,6 @@ dependencies = [
 
 [project.scripts]
 hm = "hm.cli:main"
-hm-input = "hm.input:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
