@@ -14,7 +14,7 @@ reuses a persistent cache between runs.
 
 `windows.Dockerfile` has three stages:
 
-1. `dependencies` installs `requirements.lock` and `Nuitka==4.3.5` with
+1. `dependencies` installs `requirements.lock` and `Nuitka==4.4.1` with
    `pip --no-cache-dir`.
 2. `cache-seed` runs `nuitka-build.py --warm-cache`, which compiles a probe that
    imports the application's native dependencies and stores the reusable DLL

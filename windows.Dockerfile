@@ -21,7 +21,7 @@ COPY ./nuitka-build.py C:/build-tools/nuitka-build.py
 
 RUN python.exe -m pip install --no-cache-dir -r C:/build-tools/requirements.lock; `
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; `
-    python.exe -m pip install --no-cache-dir "Nuitka==4.3.5"; `
+    python.exe -m pip install --no-cache-dir "Nuitka==4.4.1"; `
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; `
     python.exe -m pip check; `
     exit $LASTEXITCODE
