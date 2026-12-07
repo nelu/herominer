@@ -1,16 +1,28 @@
 # Building the Windows executables
 
-`scripts/build-docker.ps1` prepares two Docker images, runs Nuitka in a
-resource-sized container, and copies the release files to `release/`. It detects
-the container host OS and picks a base image that can actually run on it:
+`scripts/build-docker.ps1` prepares a reusable tooling image, runs Nuitka in a
+resource-sized container, and copies the release files to `release/`. The build
+is split so that application sources never invalidate an image layer and Nuitka
+reuses a persistent cache between runs.
 
-| Host | Base image | Isolation |
+## Images
+
+| Image | Dockerfile | Contents |
 | --- | --- | --- |
-| Windows 10 / Server 2019 (build < 20348) | `amitie10g/visualstudio2022-workload-vctools:ltsc2019` | Hyper-V (Docker Desktop default) |
-| Windows 11 / Server 2022+ (build >= 20348) | `amitie10g/visualstudio2022-workload-vctools:ltsc2022` | Hyper-V on Windows clients; process on Server |
+| Toolchain (`herominer:builder-py313-<suffix>`) | `base.Dockerfile` | Visual Studio Build Tools, Python 3.13.17, Git, 7zip, OpenSSL |
+| Tooling (`herominer:tooling-<suffix>`) | `windows.Dockerfile` | Toolchain + Python dependencies + a warm Nuitka cache seed |
 
-Windows 10 cannot run `ltsc2022` images, even with Hyper-V isolation. This is why
-the base image is selected per host instead of being hardcoded.
+`windows.Dockerfile` has three stages:
+
+1. `dependencies` installs `requirements.lock` and `Nuitka==4.3.5` with
+   `pip --no-cache-dir`.
+2. `cache-seed` runs `nuitka-build.py --warm-cache`, which compiles a probe that
+   imports the application's native dependencies and stores the reusable DLL
+   scan and download caches in `C:/nuitka-seed`.
+3. `tooling` copies the seed into the final image.
+
+Application sources are mounted **read-only** at `C:/app` when a build runs, so
+editing source files does not rebuild any image layer.
 
 ## Prerequisites
 
@@ -21,17 +33,17 @@ the base image is selected per host instead of being hardcoded.
 
 ## Build stages
 
-- The base image caches Visual Studio Build Tools, Python, Git, and supporting
-  tools that are expensive to install.
-- The application image caches the current Python dependencies and source tree.
-- A temporary container runs `build.nuitka.sh` with an explicit CPU count and
-  memory allocation. This avoids the two-vCPU and 1 GiB defaults of a Hyper-V
-  isolated container.
-- The script copies `cli.exe` and `run.cmd` to `release/`, validates them locally
-  in a disposable container, then removes the successful build container.
+1. The base image caches the Visual Studio toolchain.
+2. The tooling image caches dependencies and the warm Nuitka seed.
+3. A temporary container mounts the source read-only and a cache (volume or
+   directory) read-write. `nuitka-build.py` merges any missing seed entries into
+   the cache, then compiles.
+4. Artifacts are copied to a staging directory, validated (version, Authenticode
+   signature, `--help` smoke test), and only then atomically replace `release/`.
 
-Python dependencies are copied and installed before the rest of the source, so
-normal source changes do not invalidate the dependency layer.
+The source is read-only, so the self-signed certificate must exist on the host.
+`build-docker.ps1` generates it in a disposable container when `config/myapp.pfx`
+is missing.
 
 ## Local build
 
@@ -41,25 +53,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-docker.ps1 -
 
 This produces:
 
-- `herominer:builder-py313-1809` (base image)
-- `herominer:app-1809` (dependency/source image)
+- `herominer:builder-py313-<suffix>` (toolchain image)
+- `herominer:tooling-<suffix>` (dependencies + cache seed)
 - `release/cli.exe`
 - `release/run.cmd`
 
-Recordings send their callbacks through the daemon's always-on HTTP API; the
-legacy `input.exe` installer is no longer built or shipped. See the
-[GET/XML playback callback contract](docs/input-http.md).
+The default cache is the Docker volume `herominer-nuitka-cache-<suffix>`. Use a
+host directory instead when the cache must be shared with CI:
 
-On Windows 11/Server 2022+ the default tags end in `-ltsc2022` instead.
+```powershell
+.\scripts\build-docker.ps1 -CacheDirectory .nuitka-cache -RunTests
+```
 
 The local build validates the `cli.exe` version, confirms that it contains an
 Authenticode signature, and runs `--help` against the executable payload in a
 disposable container. Redis logging is disabled only inside that smoke-test
 container. The build also prints SHA-256 hashes for the extracted artifacts.
 
-By default, the Nuitka container receives all host logical processors and half
-of the host's physical memory. Override these values when the host must retain
-more resources:
+By default, Hyper-V isolated containers receive all host logical processors and
+half of the host's physical memory, capped at 16 GiB. Override these values when
+the host must retain more resources:
 
 ```powershell
 .\scripts\build-docker.ps1 -CpuCount 12 -Memory 16g
@@ -69,26 +82,49 @@ more resources:
 
 ```powershell
 .\scripts\build-docker.ps1 `
-  -BaseImage ghcr.io/owner/herominer:builder-py313 `
-  -AppImage herominer:build-1 `
+  -BaseImage ghcr.io/owner/herominer:builder-py313-vctools `
+  -ToolingImage ghcr.io/owner/herominer:tooling-windows `
+  -Fingerprint $env:TOOLING_FINGERPRINT `
   -AppVersion 1.0.0 `
-  -TryPullBase -PushBase
+  -TryPullBase -PushBase -TryPullTooling -PushTooling
 ```
 
-`-TryPullBase` pulls an existing base image and skips rebuilding it.
-`-PushBase` only pushes when the base image was actually built.
+`-TryPullBase` pulls the toolchain image and skips rebuilding it.
+`-TryPullTooling` reuses a tooling image whose fingerprint label matches.
+`-ToolingOnly` stops after preparing the tooling image; no sources or
+certificate are required.
+
+## CI caching
+
+`.github/actions/tooling` is a composite action shared by both jobs:
+
+- It fingerprints `base.Dockerfile`, `windows.Dockerfile`, `requirements.lock`,
+  and `nuitka-build.py`.
+- It pulls `ghcr.io/<owner>/herominer:tooling-windows` and checks the
+  `io.herominer.tooling.fingerprint` label. A match skips the image build.
+- It restores `.nuitka-cache` with `actions/cache`, keyed by the tooling
+  fingerprint under the `nuitka-v1-windows-amd64-` prefix. A tooling change
+  starts a fresh cache instead of reusing stale entries.
+- On a push to the default branch (`base`), the `prepare-tooling` job builds and
+  publishes the tooling image and saves a warmed cache. On a published release,
+  `build-and-package` restores the newest cache and compiles the tagged commit.
+
+If the published image or cache is unavailable, the job builds locally from
+scratch, so a first run is slower but still correct. Increase the cache prefix
+version in `.github/actions/tooling/action.yml` after an incompatible change to
+the toolchain or Nuitka options.
 
 ## Inspect the build image
 
-The application image opens Bash by default and does not automatically start a
+The tooling image opens Bash by default and does not automatically start a
 Nuitka build:
 
 ```powershell
-docker run --rm -it herominer:app-1809
+docker run --rm -it herominer:tooling-ltsc2022
 ```
 
-If the Nuitka build or artifact extraction fails, the script retains the
-stopped build container and prints its name. Use `docker logs`, `docker inspect`,
+If the Nuitka build or artifact extraction fails, the script retains the stopped
+build container and prints its name. Use `docker logs`, `docker inspect`,
 `docker diff`, or `docker cp` to investigate it, then remove it manually.
 
 ## Timeouts
@@ -98,24 +134,27 @@ timeout on the Nuitka application build:
 
 - First base image build (Visual Studio Build Tools download/install):
   typically 30-60 minutes.
-- Nuitka application build: typically 10-20 minutes, but may take longer
-  depending on the runner.
+- First tooling image build (dependencies + cache seed): several minutes.
+- Nuitka application build: typically 10-20 minutes cold, less with a warm
+  cache.
 
 ## Measured Nuitka cache result
 
-On a 24-logical-CPU Windows 10 host with 31 GiB assigned to the container, the
-first cold Nuitka build took 26 minutes 48 seconds. Repeating the same build with
-the `herominer-nuitka-cache-1809` volume took 15 minutes 12 seconds, a 43.3%
-reduction.
+Validated on this host (24 logical CPUs, built with `-CpuCount 12 -Memory 12g`;
+the uncapped 31 GiB half-RAM value exceeded this machine's 1 GB page file, so
+the default is now capped at 16 GiB):
 
-| Target | Cold build | Warm build | Warm cache result |
-| --- | ---: | ---: | --- |
-| `cli.exe` | 19m 11s | 9m 07s | 1,194 hits, 0 misses |
+| Scenario | Wall time | clcache result |
+| --- | ---: | --- |
+| Fresh `herominer-nuitka-cache-1809` volume | 26.8 min | 0 hits, 1,195 misses |
+| Warm `herominer-nuitka-cache-1809` volume | 12.3 min | 1,190 hits, 5 misses |
 
-The historical measurement above also built a now-removed `input.exe` target.
-The generated onefile bootstrap is a separate single-file compilation and had one
-miss. After changing one Python module, the next build retained 1,193/1,194 hits
-for `cli.exe`, confirming that unchanged translation units remain cached.
+The fresh build performed no dependency-walker download, so the seed's download
+and DLL-scan caches were merged into the empty volume. `clcache` entries are
+intentionally excluded from the seed because their keys include source paths;
+the persistent volume (or `actions/cache` in CI) supplies the warm `clcache`
+result. The generated onefile bootstrap is a separate single-file compilation
+and accounts for one additional hit/miss per build.
 
 ## Useful options
 
@@ -123,12 +162,22 @@ for `cli.exe`, confirming that unchanged translation units remain cached.
 - `-BuildToolsImage <image>` - override the auto-detected Visual Studio Build
   Tools base image.
 - `-CpuCount <count>` - CPUs assigned to the Nuitka container. Defaults to all
-  host logical processors.
+  host logical processors (Hyper-V isolation only).
 - `-Memory <size>` - memory assigned to image build steps and the Nuitka
-  container. Defaults to half of host RAM.
-- `-CacheVolume <name>` - persistent Docker volume for Nuitka and compiler
-  caches. Defaults to `herominer-nuitka-cache-<osSuffix>`.
-- `-Isolation hyperv|process` - override isolation. BuildKit ignores this for
-  image builds, but it is still applied to the Nuitka container.
+  container. Defaults to half of host RAM, capped at 16 GiB (Hyper-V isolation
+  only).
+- `-CacheVolume <name>` - persistent Docker volume for Nuitka caches. Defaults
+  to `herominer-nuitka-cache-<osSuffix>`.
+- `-CacheDirectory <path>` - host directory mounted instead of the cache volume.
+- `-Fingerprint <hash>` - tooling fingerprint label. Computed automatically when
+  omitted.
+- `-ToolingOnly` - prepare the tooling image and exit.
+- `-ToolingImage <image>` - tooling image tag to build or use.
+- `-SkipToolingBuild` - use an existing local tooling image and skip its build.
+- `-TryPullBase`, `-PushBase` - pull/reuse or publish the toolchain image.
+- `-TryPullTooling`, `-PushTooling` - pull/reuse or publish the tooling image.
+- `-RunTests` - run the unit test suite before compiling.
+- `-Isolation hyperv|process` - override isolation. Defaults to Hyper-V on
+  Windows clients and process on Windows Server.
 - `-CertPass <password>` - certificate password. Defaults to `$env:CERT_PASS`,
   then `MyStrongPassword`.

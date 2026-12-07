@@ -3,20 +3,42 @@ name: Build and Upload Nuitka Executable Package
 on:
   release:
     types: [published]
+  push:
+    branches: [base, main]
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
-env:
-  BASE_IMAGE: ghcr.io/${{ github.repository_owner }}/herominer:builder-py313-vctools
-  APP_IMAGE: ghcr.io/${{ github.repository_owner }}/herominer:build-${{ github.run_id }}
+concurrency:
+  group: build-nuitka-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  prepare-tooling:
+    name: Prepare tooling image and Nuitka cache
+    if: github.event_name == 'push'
+    runs-on: windows-2022
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Publish tooling and warm the cache
+        uses: ./.github/actions/tooling
+        with:
+          prepare: 'true'
+
   build-and-package:
     name: Build EXE & Upload Package
-    runs-on: windows-latest
-
+    if: github.event_name == 'release'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      packages: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -33,19 +55,24 @@ jobs:
           "clean_version=$cleanVersion" >> $env:GITHUB_ENV
           "windows_version=$windowsVersion" >> $env:GITHUB_ENV
 
-      - name: Log in to GitHub Container Registry
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+      - name: Resolve tooling image and Nuitka cache
+        id: tooling
+        uses: ./.github/actions/tooling
+        with:
+          prepare: 'false'
 
-      - name: Build release files (host-detected base)
+      - name: Build release files
         shell: powershell
         env:
           CERT_PASS: ${{ secrets.CERT_PASS }}
+          TOOLING_IMAGE: ${{ steps.tooling.outputs.image }}
         run: |
           ./scripts/build-docker.ps1 `
-            -BaseImage $env:BASE_IMAGE `
-            -AppImage $env:APP_IMAGE `
+            -ToolingImage $env:TOOLING_IMAGE `
+            -SkipToolingBuild `
             -AppVersion "${{ env.windows_version }}" `
-            -TryPullBase -PushBase
+            -CacheDirectory .nuitka-cache `
+            -RunTests
 
       - name: Pack release files
         shell: pwsh

@@ -1,21 +1,40 @@
+# escape=`
+
 # Dockerfile.windows
 ARG BASE_IMAGE=ghcr.io/nelu/herominer:builder-py313
-FROM ${BASE_IMAGE}
+
+FROM ${BASE_IMAGE} AS dependencies
 LABEL org.opencontainers.image.source="https://github.com/nelu/herominer"
 
-RUN rm -rf /c/build/app /c/build/src
+SHELL ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
-WORKDIR /build
-COPY ./requirements.lock /build/requirements.lock
+WORKDIR C:/app
 
-RUN python.exe -m pip install -r /c/build/requirements.lock \
-    && python.exe -m pip install "Nuitka==4.3.5" \
-    && python.exe -m pip check
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 `
+    PYTHONDONTWRITEBYTECODE=1 `
+    PYTHONHASHSEED=0 `
+    PYTHONPATH=C:\app\src `
+    NUITKA_CACHE_DIR=C:\nuitka-cache
 
-COPY ./ /build
+COPY ./requirements.lock C:/build-tools/requirements.lock
+COPY ./nuitka-build.py C:/build-tools/nuitka-build.py
 
-RUN python.exe -m pip install --no-deps --no-build-isolation /c/build \
-    && python.exe -m pip check
+RUN python.exe -m pip install --no-cache-dir -r C:/build-tools/requirements.lock; `
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; `
+    python.exe -m pip install --no-cache-dir "Nuitka==4.3.5"; `
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; `
+    python.exe -m pip check; `
+    exit $LASTEXITCODE
 
-# Use bash shell as the default entrypoint
-ENTRYPOINT ["C:\\Program Files\\Git\\bin\\bash.exe"]
+# Compile a dependency probe so the tooling image ships a warm Nuitka cache.
+FROM dependencies AS cache-seed
+RUN python.exe C:/build-tools/nuitka-build.py --warm-cache; exit $LASTEXITCODE
+
+# Reusable tooling image: dependencies plus the warm cache seed. Application
+# sources are mounted read-only at runtime, so they never invalidate this image.
+FROM dependencies AS tooling
+COPY --from=cache-seed C:/nuitka-seed/ C:/nuitka-seed/
+
+WORKDIR C:/app
+ENTRYPOINT ["C:\\Program Files\\Git\\bin\\bash.exe", "-lc"]
+CMD ["./build.nuitka.sh"]

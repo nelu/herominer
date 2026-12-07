@@ -1,58 +1,50 @@
 #!/usr/bin/env bash
-set -e
-#set -x  # Echo every command as it's executed
+set -euo pipefail
 
 APP_VERSION="${APP_VERSION:-1.0.0}"
 CERT_PASS="${CERT_PASS:-MyStrongPassword}"
+PYTHON="${PYTHON:-python.exe}"
 
-RELEASE_DIR="./release"
+winpath() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -w -- "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
 
+APP_DIR="${APP_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}"
+RELEASE_DIR="${RELEASE_DIR:-$APP_DIR/release}"
+CERT_DIR="${CERT_DIR:-$APP_DIR/config}"
 
-# --mingw64 --show-progress \
-#  --mingw64 --clang \
-#  --static-libpython=yes \
-#  --lto=yes \#
-# --disable-console
-# Windows specific controls:
-#
-#  --remove-output \
+APP_DIR_WIN=$(winpath "$APP_DIR")
+RELEASE_DIR_WIN=$(winpath "$RELEASE_DIR")
+NUITKA_BUILD_WIN=$(winpath "$APP_DIR/nuitka-build.py")
 
-#  --include-data-dir=./data=data/ \
-#  --include-module=hm.web \
-#   --include-data-dir="${RELEASE_DIR}/cli/inputs.dist"=cli \
-#  --onefile-tempdir-spec="z:\app" \
+export APP_VERSION
+if [[ -z "${NUITKA_CACHE_DIR:-}" ]]; then
+  NUITKA_CACHE_DIR=$(winpath "$APP_DIR/.nuitka-cache")
+  export NUITKA_CACHE_DIR
+fi
 
-if [[ ! -f ./config/ca.crt || ! -f ./config/ca.key || ! -f ./config/myapp.pfx ]]; then
-  ./scripts/generate-cert.sh
+mkdir -p -- "$RELEASE_DIR"
+
+if [[ ! -f "$CERT_DIR/ca.crt" || ! -f "$CERT_DIR/ca.key" || ! -f "$CERT_DIR/myapp.pfx" ]]; then
+  CERT_DIR="$CERT_DIR" CERT_PASS="$CERT_PASS" bash "$APP_DIR/scripts/generate-cert.sh"
 fi
 
 echo "$(date '+%Y-%m-%d %H:%M:%S') - Building release: cli.exe"
-python.exe -c 'import os, psutil; print(f"Build resources: CPUs={os.cpu_count()} | RAM={psutil.virtual_memory().total / 1024**3:.2f} GiB")'
+"$PYTHON" -c 'import os, psutil; print(f"Build resources: CPUs={os.cpu_count()} | RAM={psutil.virtual_memory().total / 1024**3:.2f} GiB")'
 
-python.exe -m nuitka --standalone \
-  --msvc=latest \
-  --onefile \
-  --include-data-files=./config/app.env=.env \
-  --include-data-dir=./src/hm/config=config \
-  --include-data-dir=./src/hm/web/static=hm/web/static \
-  --include-data-dir=./src/hm/web/templates=hm/web/templates \
-  --noinclude-pytest-mode=nofollow \
-  --company-name="AutoWeb LTD" \
-  --file-version="${APP_VERSION}" \
-  --product-version="${APP_VERSION}" \
-  --file-description="HeroMiner bundle launcher" \
-  --copyright="All rights reserved © TheNet" \
-  --trademarks="AutoWeb TheNet" \
-  --windows-console-mode=attach \
-  --windows-icon-from-ico=./sources/herominer-icon.ico \
-  --output-dir="$RELEASE_DIR" \
-  --include-package=hm \
-  --onefile-tempdir-spec="c:\hm\app" \
-  ./src/cli.py
+"$PYTHON" "$NUITKA_BUILD_WIN" --build-app \
+  --app-dir "$APP_DIR_WIN" \
+  --output-dir "$RELEASE_DIR_WIN" \
+  "$@"
 
-cp -rfp ./scripts/run*.cmd "${RELEASE_DIR}/"
-./scripts/selfsign.ps1 -exeToSign "./release/cli.exe" \
-  -certPfxPath ./config/myapp.pfx \
+cp -rfp "$APP_DIR"/scripts/run*.cmd "$RELEASE_DIR/"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$APP_DIR/scripts/selfsign.ps1")" \
+  -exeToSign "$(winpath "$RELEASE_DIR/cli.exe")" \
+  -certPfxPath "$(winpath "$CERT_DIR/myapp.pfx")" \
   -pfxPassword "$CERT_PASS"
 
-echo "$(date '+%Y-%m-%d %H:%M:%S') - Done build ./release/cli.exe"
+echo "$(date '+%Y-%m-%d %H:%M:%S') - Done build $RELEASE_DIR/cli.exe"
