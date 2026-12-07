@@ -1,16 +1,18 @@
 import os
 import subprocess
 import time
+import json
 
 import pyperclip
 import re
 
-from .. import result, settings, state
+from .. import playback, result, settings, state
 from .config import JSONConfig, write_coords
 from ..utils import session
 from ..utils.service import check_shutdown, GracefulExit
 from ..utils.session import persist_path
-from ..utils.events import one_time_handler, run_handle_events
+from ..utils.redis_helpers import redis_client
+from ..utils.events import one_time_handler, run_handle_events, unregister_event
 from ..utils.log import logger
 
 log = logger(__name__)
@@ -153,30 +155,53 @@ class MacroRecorderDriver:
         if state.STOP_SIGNALED:
             return False
 
-        #session.remove_entry(result.PLAY_RESULT)
-        self.write_run_inputs(self.run_inputs)
-
-        # well it seems this fella might write self.exit_result with something else than None / reset state
-        # for now we run handle events so we have clean env for exit_result to get populated
-        # after the actual playback has started
-        run_handle_events() # execute any stray handles registered for handle_exit_flag
-        one_time_handler(result.PLAY_RESULT, self.handle_exit_flag)
-
+        token = None
+        handler = None
+        listener = None
+        launched = False
+        completed = False
+        if settings.INPUT_HTTP_ENABLED:
+            try:
+                token = playback.begin(timeout)
+            except playback.CallbackError as exc:
+                log.warning('play_action: %s', exc.code)
+                return False
         try:
+            self.write_run_inputs(self.run_inputs)
+            run_handle_events()
             self.exit_result = None
-
+            if token:
+                # A fresh subscription cannot inherit queued completions from an old playback.
+                listener = redis_client.pubsub()
+                listener.subscribe(result.PLAY_RESULT)
+                ack = listener.get_message(timeout=5)
+                if not ack or ack['type'] != 'subscribe':
+                    raise RuntimeError('Macro result listener was not ready')
+                playback.arm(token)
+            else:
+                handler = one_time_handler(result.PLAY_RESULT, self.handle_exit_flag)
             self.process = self.play_file(action)
-            start_time = time.time()
+            launched = True
+            start_time = time.monotonic()
 
             while self.exit_result is None:
                 run_handle_events()
+                if listener:
+                    msg = listener.get_message()
+                    if msg and msg['type'] == 'message':
+                        payload = json.loads(msg['data'])
+                        if payload['event'] == result.PLAY_RESULT:
+                            self.handle_exit_flag(*payload['data'])
+                if self.exit_result is not None:
+                    break
 
-                elapsed_time = time.time() - start_time
+                elapsed_time = time.monotonic() - start_time
 
                 if elapsed_time > timeout:
                     log.warning(
                         f"play_action: {action} timed out - {elapsed_time:.1f}s. Terminating process {self.process.pid}")
-                    self.process.terminate()
+                    if not token:
+                        self.process.terminate()
                     return False
 
                 #if self.process and self.process.poll() is not None:
@@ -185,22 +210,42 @@ class MacroRecorderDriver:
                 time.sleep(0.25)
 
             self.run_inputs = {}
+            completed = True
 
             return (isinstance(self.exit_result, str)
                     and (self.exit_result.isnumeric() and int(self.exit_result) or self.exit_result)
                     or self.exit_result)
 
-        except GracefulExit:
-            log.exception(f"play_action: GracefulExit {action} - Shutdown from service. driver pid: {self.process.pid}")
-            raise
-        except KeyboardInterrupt:
-            log.exception(f"play_action: KeyboardInterrupt {action} - received. driver pid: {self.process.pid}")
-            raise
-        except Exception as e:
-            log.exception(f"play_action: {action} - {self.run_inputs} err {e}")
-            raise
+        finally:
+            if listener:
+                listener.close()
+            if handler:
+                unregister_event(result.PLAY_RESULT, handler)
+            if token:
+                playback.revoke(token)
+                if launched and not completed:
+                    self._terminate_playback()  # failure intentionally leaves 'stopping' in place
+                playback.release(token)
+
+    def _terminate_playback(self):
+        """The -play process can hand off to a resident player. Wait for both."""
+        import psutil
+        self.process.terminate()
+        self.process.wait(timeout=5)
+        executable = os.path.normcase(os.path.abspath(settings.ACTION_DRIVER_LOCATION))
+        for proc in psutil.process_iter(['name']):
+            if os.path.normcase(proc.info['name'] or '') != os.path.basename(executable):
+                continue
+            try:
+                if os.path.normcase(proc.exe()) == executable:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+            except psutil.NoSuchProcess:
+                pass
 
     def play_action_key_check(self, action="0_close_browser", timeout=900):
+        if settings.INPUT_HTTP_ENABLED:
+            return self.play_action(action, timeout)
         if state.STOP_SIGNALED:
             return False
         """Play a macro action."""

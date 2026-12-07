@@ -24,11 +24,13 @@ def remove_entry(name):
     return storage.delete_value(name)
 
 
-def persist_path(name, directory=settings.APP_DATA_CACHE_DIR):
+def persist_path(name, directory=None):
+    if directory is None:
+        directory = settings.APP_DATA_CACHE_DIR
     return os.path.normpath(os.path.join(directory, name))
 
 
-def persist(name, data, directory=settings.APP_DATA_CACHE_DIR):
+def persist(name, data, directory=None):
     path = persist_path(name, directory)
     to_write = isinstance(data, str) and (data or "\n") or data
     with open(path, "w") as file:

@@ -54,7 +54,10 @@ def _set_session_values(session, data_pairs):
 
 
 def day(set_name="status", *data_pairs):
-    args_pairs = _get_arg_pairs(data_pairs)
+    return day_values(set_name, _get_arg_pairs(data_pairs))
+
+
+def day_values(set_name, args_pairs):
     r = _set_session_values(daily(set_name), args_pairs)
     publish_event('daily', [set_name, args_pairs])
     return r
@@ -80,7 +83,10 @@ def append(set_name="status", entry_name=None, *data):
 
 
 def stats(set_name="status", *data_pairs):
-    args_pairs = _get_arg_pairs(data_pairs)
+    return stats_values(set_name, _get_arg_pairs(data_pairs))
+
+
+def stats_values(set_name, args_pairs):
     r = _set_session_values(status(set_name), args_pairs)
     publish_event('stats', [set_name, args_pairs])
 
@@ -93,7 +99,10 @@ def complete(name, set_name="status"):
 
 
 def file(*file_pairs):
-    args_pairs = _get_arg_pairs(file_pairs)
+    return file_values(_get_arg_pairs(file_pairs))
+
+
+def file_values(args_pairs):
     publish_event('file', [args_pairs])
     r = 0
     for key, value in args_pairs.items():

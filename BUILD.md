@@ -48,6 +48,9 @@ This produces:
 - `release/input.exe`
 - `release/run.cmd`
 
+For the distinction between the `input.exe` installer and the callback executable
+it installs, see the [input callback contract and versioned macro inventory](docs/input-callbacks.md).
+
 On Windows 11/Server 2022+ the default tags end in `-ltsc2022` instead.
 
 The local build validates the `cli.exe` version, confirms that both executables

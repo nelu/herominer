@@ -82,6 +82,10 @@ SELENIUM_DRIVER = {
 
 REDIS_URL = os.environ.get('HM_REDIS', "redis://localhost:6379/0")
 
+INPUT_HTTP_ENABLED = os.environ.get('HM_INPUT_HTTP') == '1'
+INPUT_HTTP_DIR = Path(os.environ.get('HM_INPUT_HTTP_DIR',
+                      Path(os.environ['LOCALAPPDATA']) / 'HeroMiner' / 'input-http'))
+
 
 
 def check_settings():

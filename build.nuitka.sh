@@ -27,8 +27,6 @@ PUBLISH_DIR=./"dev"
 RELEASE_DIR=./"release"
 
 
-# pyinstaller --noconfirm --onedir --version-file ./version.txt --hide-console hide-late --distpath ./scripts/ ./scripts/cli.py \
-
 # --mingw64 --show-progress \
 #  --mingw64 --clang \
 #  --static-libpython=yes \
@@ -104,7 +102,7 @@ if [[ "$BUILD_TARGET" != "cli" ]]; then
     --output-dir="$RELEASE_DIR" \
     --include-package=hm.utils \
     --include-module=hm.result \
-    ./scripts/input.py
+    ./src/input.py
 
   build_sfx_installer "./release/input.dist"
 fi
@@ -129,7 +127,7 @@ if [[ "$BUILD_TARGET" != "input" ]]; then
     --output-dir="$RELEASE_DIR" \
     --include-package=hm \
     --onefile-tempdir-spec="c:\hm\app" \
-    ./scripts/cli.py
+    ./src/cli.py
 
   cp -rfp ./scripts/run*.cmd "${RELEASE_DIR}/"
   ./scripts/selfsign.ps1 -exeToSign "./release/cli.exe" \

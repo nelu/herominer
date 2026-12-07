@@ -35,6 +35,7 @@ def one_time_handler(event_type, handler):
         finally:
             unregister_event(event_type, wrapper)
     register_event(event_type, wrapper)
+    return wrapper
 
 def poll_event(event_type, handler=None):
     """
