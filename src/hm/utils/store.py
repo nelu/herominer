@@ -14,8 +14,12 @@ class StoreError(Exception):
 
 
 _local = threading.local()
+_conns_lock = threading.Lock()
+_all_conns: set[sqlite3.Connection] = set()
 _log_writes = 0
 _log_lock = threading.Lock()
+_schedule_lock = threading.RLock()
+_schedule_cache: dict[Path, dict[str, dict]] = {}
 
 SCHEMA = """
 create table if not exists kv (
@@ -71,7 +75,7 @@ def conn():
     if current is None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            current = sqlite3.connect(str(path), timeout=5, isolation_level=None)
+            current = sqlite3.connect(str(path), timeout=5, isolation_level=None, check_same_thread=False)
             current.row_factory = sqlite3.Row
             current.execute('pragma journal_mode=wal')
             current.execute('pragma synchronous=normal')
@@ -79,6 +83,8 @@ def conn():
             current.executescript(SCHEMA)
         except (OSError, sqlite3.Error) as exc:
             raise StoreError(str(exc)) from exc
+        with _conns_lock:
+            _all_conns.add(current)
         _local.conn = current
         _local.path = path
     return current
@@ -87,9 +93,21 @@ def conn():
 def reset_connections():
     current = getattr(_local, 'conn', None)
     if current is not None:
-        current.close()
+        try:
+            current.close()
+        except sqlite3.Error:
+            pass
     _local.conn = None
     _local.path = None
+    with _conns_lock:
+        for c in list(_all_conns):
+            try:
+                c.close()
+            except sqlite3.Error:
+                pass
+        _all_conns.clear()
+    with _schedule_lock:
+        _schedule_cache.clear()
 
 
 @contextmanager
@@ -317,47 +335,104 @@ def read_logs(after_id, limit=200):
     return [dict(row) for row in rows]
 
 
+def _load_schedule_cache():
+    path = _path()
+    with _schedule_lock:
+        cached = _schedule_cache.get(path)
+        if cached is not None:
+            return cached
+        rows = conn().execute('select name, interval_seconds, next_run, updated_at from task_schedule').fetchall()
+        cached = {row['name']: dict(row) for row in rows}
+        _schedule_cache[path] = cached
+        return cached
+
+
 def ensure_task_schedule(name, interval_seconds, next_run=None):
     now = time.time()
-    with _tx(immediate=True) as db:
-        row = db.execute('select interval_seconds from task_schedule where name=?', (name,)).fetchone()
-        if row is None:
-            db.execute('insert into task_schedule (name, interval_seconds, next_run, updated_at) '
-                       'values (?, ?, ?, ?)', (name, interval_seconds, next_run if next_run is not None else now, now))
-        elif int(row[0] or 0) != int(interval_seconds):
-            db.execute('update task_schedule set interval_seconds=?, next_run=?, updated_at=? where name=?',
-                       (interval_seconds, now + interval_seconds, now, name))
+    cache = _load_schedule_cache()
+    with _schedule_lock:
+        existing = cache.get(name)
+        if existing is not None and int(existing['interval_seconds'] or 0) == int(interval_seconds):
+            return
+        with _tx(immediate=True) as db:
+            row = db.execute('select interval_seconds, next_run, updated_at from task_schedule where name=?',
+                             (name,)).fetchone()
+            if row is None:
+                target_next = next_run if next_run is not None else now
+                db.execute('insert into task_schedule (name, interval_seconds, next_run, updated_at) '
+                           'values (?, ?, ?, ?)', (name, interval_seconds, target_next, now))
+                cache[name] = {
+                    'name': name,
+                    'interval_seconds': interval_seconds,
+                    'next_run': target_next,
+                    'updated_at': now,
+                }
+            elif int(row[0] or 0) != int(interval_seconds):
+                target_next = now + interval_seconds
+                db.execute('update task_schedule set interval_seconds=?, next_run=?, updated_at=? where name=?',
+                           (interval_seconds, target_next, now, name))
+                cache[name] = {
+                    'name': name,
+                    'interval_seconds': interval_seconds,
+                    'next_run': target_next,
+                    'updated_at': now,
+                }
+            else:
+                cache[name] = {
+                    'name': name,
+                    'interval_seconds': row[0],
+                    'next_run': row[1],
+                    'updated_at': row[2],
+                }
 
 
 def get_task_schedule(name):
-    row = conn().execute('select name, interval_seconds, next_run, updated_at from task_schedule where name=?',
-                         (name,)).fetchone()
-    return dict(row) if row else None
+    cache = _load_schedule_cache()
+    with _schedule_lock:
+        entry = cache.get(name)
+        return dict(entry) if entry else None
 
 
 def reserve_due_task(name, now=None):
     now = time.time() if now is None else now
-    with _tx(immediate=True) as db:
-        row = db.execute('select interval_seconds, next_run from task_schedule where name=?', (name,)).fetchone()
-        if row is None or row[1] > now:
+    cache = _load_schedule_cache()
+    with _schedule_lock:
+        entry = cache.get(name)
+        if entry is None or entry['next_run'] > now:
             return False
+        new_next = now + entry['interval_seconds']
+        entry['next_run'] = new_next
+        entry['updated_at'] = now
+    with _tx(immediate=True) as db:
         db.execute('update task_schedule set next_run=?, updated_at=? where name=?',
-                   (now + row[0], now, name))
-        return True
+                   (new_next, now, name))
+    return True
 
 
 def next_task_run():
-    row = conn().execute('select min(next_run) from task_schedule').fetchone()
-    return row[0] if row and row[0] is not None else None
+    cache = _load_schedule_cache()
+    with _schedule_lock:
+        if not cache:
+            return None
+        return min(entry['next_run'] for entry in cache.values())
 
 
 def remove_task_schedule(name):
+    cache = _load_schedule_cache()
+    with _schedule_lock:
+        cache.pop(name, None)
     with _tx() as db:
         return db.execute('delete from task_schedule where name=?', (name,)).rowcount
 
 
 def prune_task_schedules(keep):
     keep = list(keep)
+    keep_set = set(keep)
+    cache = _load_schedule_cache()
+    with _schedule_lock:
+        for name in list(cache):
+            if name not in keep_set:
+                cache.pop(name, None)
     with _tx(immediate=True) as db:
         if not keep:
             return db.execute('delete from task_schedule').rowcount

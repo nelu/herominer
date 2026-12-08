@@ -1,5 +1,4 @@
 import time
-from multiprocessing import Process, Queue, Event
 
 from .. import state
 from ..driver import player
@@ -60,7 +59,7 @@ def fetch_stats(timeout=100,  close_tab=False):
     return False
 
 
-def fetch_stats_wrap(queue: Queue, stop_event: Event, timeout=100, max_retries=5, close_tab=False):
+def fetch_stats_wrap(queue, stop_event, timeout=100, max_retries=5, close_tab=False):
     response = None
     for attempt in range(max_retries):
         if stop_event.is_set():

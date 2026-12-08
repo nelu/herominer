@@ -37,8 +37,9 @@ DEBUG = True
 
 RESOLUTION = os.environ.get('HM_RESOLUTION', "1440x900")
 
-APP_SHARE_DIR = os.environ.get('HM_SHARE_DIR', os.path.join(APP_DIR, "share"))  # "/z/persist"
 APP_DATA_DIR = os.environ.get('HM_DATA_DIR', os.path.join(APP_DIR, 'data'))
+APP_SHARE_DIR = os.environ.get('HM_SHARE_DIR', os.path.join(APP_DATA_DIR, "share"))  # "data/share"
+
 APP_DATA_CACHE_DIR = os.environ.get('HM_DATA_CACHE_DIR', os.path.join(APP_SHARE_DIR, "session"))
 
 # Portable runtime state lives beside the executable (or repo in source mode).
@@ -65,10 +66,30 @@ ACTION_DRIVER_LOCATION = os.path.normpath(os.environ.get('HM_DRIVER_PATH',
 ACTION_DRIVER_PLAY_TIMEOUT = int(os.environ.get('HM_DRIVER_PLAY_TIMEOUT', 700))
 ACTION_DRIVER_IDLE_CLOSE = int(os.environ.get('HM_DRIVER_IDLE_CLOSE', 180))
 
+def _resolve_browser_version(value=None):
+    raw = os.environ.get('HM_BROWSER_VER') if value is None else value
+    if raw is None:
+        return None
+    raw = str(raw).strip().lower()
+    if raw in ('', '0', 'auto', 'detect'):
+        return None
+    return int(raw)
+
+
+def _resolve_driver_cache_dir():
+    raw = os.environ.get('HM_DRIVER_DIR')
+    return Path(raw) if raw else (PROFILE_DIR / 'drivers')
+
+
 SELENIUM_DRIVER = {
-    "driver_version": int(os.environ.get('HM_BROWSER_VER', "0")),
+    "driver_version": _resolve_browser_version(),
     "headless": os.environ.get('HM_HEADLESS', '0') == '1',
-    "binary_location": "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+    "binary_location": os.environ.get(
+        'HM_BROWSER_BINARY',
+        "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+    ),
+    "driver_executable_path": os.environ.get('HM_CHROMEDRIVER') or None,
+    "driver_cache_dir": str(_resolve_driver_cache_dir()),
     "user_data_dir": os.environ.get('HM_SELENIUM_DATA',
                                     # os.path.join(APP_SHARE_DIR, 'selenium')
                                     os.path.join(os.environ['LOCALAPPDATA'], 'BraveSoftware\\Brave-Browser\\User Data')
@@ -86,6 +107,10 @@ SELENIUM_DRIVER = {
 
 INPUT_HTTP_DIR = Path(os.environ.get('HM_INPUT_HTTP_DIR',
                       Path(os.environ['LOCALAPPDATA']) / 'HeroMiner' / 'input-http'))
+BUS_HOST = os.environ.get('HM_BUS_HOST', '127.0.0.1')
+BUS_CTRL_PORT = int(os.environ.get('HM_BUS_CTRL_PORT', 0))
+BUS_PUB_PORT = int(os.environ.get('HM_BUS_PUB_PORT', 0))
+BUS_LOG_PORT = int(os.environ.get('HM_BUS_LOG_PORT', 0))
 
 
 
@@ -93,7 +118,8 @@ def check_settings():
     # # Ensure the directories exists
     paths = [
         PROFILE_DIR, APP_DATA_DIR, APP_DATA_CACHE_DIR, APP_SOCIAL_DIR,
-        SELENIUM_DRIVER['user_data_dir']
+        SELENIUM_DRIVER['user_data_dir'],
+        SELENIUM_DRIVER['driver_cache_dir'],
     ]
     for path in paths:
         os.path.exists(path) or os.makedirs(path, exist_ok=True)

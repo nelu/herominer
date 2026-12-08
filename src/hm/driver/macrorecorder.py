@@ -155,24 +155,24 @@ class MacroRecorderDriver:
             launched = True
             start_time = time.monotonic()
 
-            while not completed:
-                run_handle_events()
-                run_state, value = playback.get_run(token)
-                if run_state == 'finished':
-                    self.exit_result = value
-                    break
-
+            run_state, value = playback.wait_for_completion(token, timeout, stop_check=run_handle_events)
+            if run_state == 'finished':
+                self.exit_result = value
+            else:
                 elapsed_time = time.monotonic() - start_time
+                log.warning(f"play_action: {action} timed out - {elapsed_time:.1f}s. Terminating process {self.process.pid}")
 
-                if elapsed_time > timeout:
-                    log.warning(
-                        f"play_action: {action} timed out - {elapsed_time:.1f}s. Terminating process {self.process.pid}")
-                    return False
+                return False
 
-                #if self.process and self.process.poll() is not None:
-                #   log.debug(f"play_action: {action} process {self.process.pid} exited early.")
 
-                time.sleep(0.25)
+
+
+
+
+
+
+
+
 
             self.run_inputs = {}
             completed = True

@@ -2,7 +2,7 @@
 
 > **Removed.** The executable callback transport (`input.exe`, `hm-input`, `src/input.py`, `src/hm/input.py`) and the `cli.path` entrypoint have been removed. Recordings must send callbacks through the always-on HTTP API. See [GET/XML playback callbacks](input-http.md). This document is retained only as the pre-migration baseline used to identify and convert legacy callbacks.
 
-Macro Recorder used to call `input.exe` to send results **back** to HeroMiner. The completion signal that unblocks playback is a Redis event. A process exit, a Redis write alone, or an HTTP response alone is not equivalent to that event.
+Macro Recorder used to call `input.exe` to send results **back** to HeroMiner. The completion signal that unblocks playback is a SQLite playback result. A process exit, a state write alone, or an HTTP response alone is not equivalent to that result.
 
 The remainder of this document describes the historical baseline and the inventory used to migrate the deployed recording pack.
 
@@ -11,9 +11,9 @@ The remainder of this document describes the historical baseline and the invento
 ## From installer to callback
 
 1. [`build.nuitka.sh`](../build.nuitka.sh) compiles [`src/input.py`](../src/input.py) → `hm.input.main` as a standalone distribution, `release/input.dist/input.exe`, including `hm.result`, `hm.utils`, and `config/cli.env` as `.env`. The build signs the payload, archives the distribution, and signs a 7-Zip self-extractor named **`release/input.exe`**. [`config/sfx.txt`](../config/sfx.txt) extracts and runs **`C:\hm\cli\input.exe`**, the executable recordings use. `cli.exe` is the separate onefile daemon launcher. Source installs expose `hm-input` and `hm` respectively in [`pyproject.toml`](../pyproject.toml).
-2. [`run.cmd`](../scripts/run.cmd) and [`run-dev.cmd`](../scripts/run-dev.cmd) clean the application directory, run the installer, set `HM_ENTRYPOINT_PATH`, and launch `cli.exe daemon start`. On driver initialization, [`write_action_config`](../src/hm/driver/macrorecorder.py) loads `cli.path` via [`JSONConfig`](../src/hm/driver/config.py): Redis hash `config_data` first, then `APP_ACTIONS_CONFIG_DIR`, then the [packaged default](../src/hm/config/cli.path). It saves to Redis and writes the path into the session cache. The assignment from `APP_ACTIONS_ENTRYPOINT_PATH` is commented out: changing the environment variable alone does not override this file. The default packaged cache is `Z:\share\session`; both processes must see the same cache and `HM_REDIS` database (default `redis://localhost:6379/0`). See [`settings.py`](../src/hm/settings.py).
+2. [`run.cmd`](../scripts/run.cmd) and [`run-dev.cmd`](../scripts/run-dev.cmd) clean the application directory, run the installer, set `HM_ENTRYPOINT_PATH`, and launch `cli.exe daemon start`. On driver initialization, [`write_action_config`](../src/hm/driver/macrorecorder.py) loads `cli.path` via [`JSONConfig`](../src/hm/driver/config.py): SQLite hash `config_data` first, then `APP_ACTIONS_CONFIG_DIR`, then the [packaged default](../src/hm/config/cli.path). It saves to SQLite and writes the path into the session cache. The assignment from `APP_ACTIONS_ENTRYPOINT_PATH` is commented out: changing the environment variable alone does not override this file. The default packaged cache is `Z:\share\session`; both processes must see the same cache and the same `PROFILE_DIR` (default `profile` beside the executable). See [`settings.py`](../src/hm/settings.py).
 3. [`play_action`](../src/hm/driver/macrorecorder.py) writes run-input files, polls once for stray events, registers a one-time `macro_result` handler, then starts `MacroRecorder.exe -play <recording>.mrf`. Shared recordings and legacy direct calls are indexed below. For example, the result helpers contain `result|1` or `result|0` and reference `return.mrf`; that recording contains a `noresponse` branch, `cli.path`, and `result action -a "{#get result}"`. `output.mrf` contains the generic `output_write` forwarding path, used for non-completion callbacks.
-4. The driver polls roughly every 250 ms until the handler receives a non-`None` result, or terminates the recorder on timeout (`start()` uses `HM_DRIVER_PLAY_TIMEOUT`, default 700 seconds). A separate `play_action_key_check()` implementation deletes and polls the Redis key instead. Preserve both write and publish. Neither the event nor the key is scoped to a run ID.
+4. The driver polls roughly every 250 ms until the handler receives a non-`None` result, or terminates the recorder on timeout (`start()` uses `HM_DRIVER_PLAY_TIMEOUT`, default 700 seconds). The SQLite ledger stores the terminal result atomically with the run state and is scoped to the run token.
 
 ### Command-line interface
 
@@ -24,26 +24,26 @@ hm-input result stats --args status last-battle victory
 
 [`hm.input`](../src/hm/input.py) takes `package`, a positional method or `--method`, optional `--classname`, and zero or more **strings** following `-a`/`--args`. It also parses `--log-file` and `-v`/`--verbosity` (0–4, default 3); the logger is initialized before argument parsing. Non-`None` arguments are exported as `HM_*`. [`run_package`](../src/hm/utils/service.py) imports `hm.<package>` and calls the named attribute, or looks it up on the named class without constructing an instance. The executable can thus address more than the callback contract below; this is not a list of methods to expose by reflection over HTTP.
 
-Normal dispatch prints the function return value. Dispatch errors are generally logged and return `False`. `sys.exit(r and 0 or 1)` yields **1** even after a successful call (`--help` exits through argparse). A macro outcome of `0`, zero subscribers to a publication, and Redis reporting an overwritten field are three different conditions; none alone means a callback failed.
+Normal dispatch prints the function return value. Dispatch errors are generally logged and return `False`. `sys.exit(r and 0 or 1)` yields **1** even after a successful call (`--help` exits through argparse). A macro outcome of `0`, zero event listeners, and SQLite reporting an overwritten field are three different conditions; none alone means a callback failed.
 
 ## Result operations: observable contract
 
-Sources: [`hm.result`](../src/hm/result.py), [`session`](../src/hm/utils/session.py), [`redis_helpers`](../src/hm/utils/redis_helpers.py), and [`events`](../src/hm/utils/events.py). Effects in each row are in execution order; there is no cross-effect transaction. The channel name is the event name. Redis Pub/Sub receives JSON `{"event": "<channel>", "data": [...]}`; the listener unpacks `data` as positional arguments. Plain Redis values and hash fields below are JSON-encoded. An undated hash is named `<set>`; a daily hash is `<set>:YYYY-MM-DD` (host local date), with expiry refreshed to 48 hours on each write.
+Sources: [`hm.result`](../src/hm/result.py), [`session`](../src/hm/utils/session.py), [`store`](../src/hm/utils/store.py), and [`events`](../src/hm/utils/events.py). Effects in each row are in execution order; terminal playback results are transactional, other effects are not. The channel name is the event name. SQLite events store JSON data; the listener unpacks lists as positional arguments. Plain values and hash fields below are JSON-encoded. An undated hash is named `<set>`; a daily hash is `<set>:YYYY-MM-DD` (host local date), with expiry refreshed to 48 hours on each write.
 
 | `result` method and CLI arguments | State and event in order | Printed return on normal dispatch |
 |---|---|---|
-| `action [value=1]` | Convert numeric text to integer; `SET macro_result value`, then `macro_result [value]`. | Redis subscriber count |
-| `out name data` | `out [name,data]`, then `SET name data`; numeric text stays a string. | SET result |
-| `incr name [amount=1] [set=status]` | Numeric text only: `incr [name,integerAmount,set]`, then read/modify/write daily field `name` (missing or unparsable starts at 0). | HSET result, not the new count; `False` for nonnumeric input |
+| `action [value=1]` | Convert numeric text to integer; store `macro_result`, then publish `macro_result [value]` and set the terminal playback result. | Event row id |
+| `out name data` | `out [name,data]`, then store `name`; numeric text stays a string. | SQLite result |
+| `incr name [amount=1] [set=status]` | Numeric text only: `incr [name,integerAmount,set]`, then read/modify/write daily field `name` (missing or unparsable starts at 0). | SQLite hash result, not the new count; `False` for nonnumeric input |
 | `day [set=status] key value …` | Write parsed pairs to daily hash, then `daily [set,pairs]`. | Number of distinct fields processed |
 | `stats [set=status] key value …` | Write parsed pairs to undated hash, then `stats [set,pairs]`. | Number of distinct fields processed |
-| `append set entry word …` | Read undated field (default empty), append the words joined with spaces, with **no** space before the first word. Write field, then `append [set,entry,[words…]]`. | HSET result; `False` if entry missing |
-| `complete name [set=status]` | `complete [name,set]`, then set daily field `completed_<name>` to local timestamp `YYYY-MM-DD HH:MM:SS`. | HSET result |
+| `append set entry word …` | Read undated field (default empty), append the words joined with spaces, with **no** space before the first word. Write field, then `append [set,entry,[words…]]`. | SQLite hash result; `False` if entry missing |
+| `complete name [set=status]` | `complete [name,set]`, then set daily field `completed_<name>` to local timestamp `YYYY-MM-DD HH:MM:SS`. | SQLite hash result |
 | `file filename value …` | `file [pairs]`, then overwrite each named cache file as text. An empty string writes a newline. | Count of nonempty writes |
 | `file_b64 filename value …` | `file_img [pairs]` with encoded values, then base64-decode and pass bytes to the same text writer. File contains Python `str(bytes)`, **not binary content**. | Count of nonempty writes |
-| `menu name [value=1]` | `menu [name,originalString]`, then convert numeric text and write undated hash `menu`, field `name`. | HSET result |
+| `menu name [value=1]` | `menu [name,originalString]`, then convert numeric text and write undated hash `menu`, field `name`. | SQLite hash result |
 
-For `day`, `stats`, `file`, and `file_b64`, `_get_arg_pairs` requires an even number of trailing tokens, converts numeric values to integers, and applies `value.encode('utf-8').decode('unicode_escape')` to other values. Duplicate keys keep the last value. `append` does not apply that decoder. HSET returns `1` for a new field and `0` for an overwrite. For `day`/`stats` the result counts fields processed regardless of that distinction.
+For `day`, `stats`, `file`, and `file_b64`, `_get_arg_pairs` requires an even number of trailing tokens, converts numeric values to integers, and applies `value.encode('utf-8').decode('unicode_escape')` to other values. Duplicate keys keep the last value. `append` does not apply that decoder. SQLite hash writes return `1` for a new field and `0` for an overwrite. For `day`/`stats` the result counts fields processed regardless of that distinction.
 
 ### Parity examples
 
@@ -51,10 +51,10 @@ Expected effects from the implementation, suitable for comparison with a future 
 
 | Arguments following `result` | Expected state or file content | Expected publication |
 |---|---|---|
-| `action -a 0` | `GET macro_result` → integer `0`; the waiting handler receives `0`. | `macro_result: [0]` |
-| `out -a is_on_main_screen 0` | `GET is_on_main_screen` → string `"0"`. | `out: ["is_on_main_screen","0"]` |
-| `day -a status tower-level 01` | `HGET status:<today> tower-level` → integer `1`; expiry ≈ 172800 s. | `daily: ["status",{"tower-level":1}]` |
-| `append -a hero skins red blue`, starting with `hero.skins = "base"` | `HGET hero skins` → `"basered blue"`; return `0` on overwrite. | `append: ["hero","skins",["red","blue"]]` |
+| `action -a 0` | `store.get_value("macro_result")` → integer `0`; the waiting driver receives `0`. | `macro_result: [0]` |
+| `out -a is_on_main_screen 0` | `store.get_value("is_on_main_screen")` → string `"0"`. | `out: ["is_on_main_screen","0"]` |
+| `day -a status tower-level 01` | `daily("status").get("tower-level")` → integer `1`; expiry ≈ 172800 s. | `daily: ["status",{"tower-level":1}]` |
+| `append -a hero skins red blue`, starting with `hero.skins = "base"` | `status("hero").get("skins")` → `"basered blue"`; return `0` on overwrite. | `append: ["hero","skins",["red","blue"]]` |
 | `file -a position.txt 12x34` | `<cache>/position.txt` contains exactly `12x34`, no final newline. | `file: [{"position.txt":"12x34"}]` |
 | `file_b64 -a sample.bin SGk=` | `<cache>/sample.bin` contains the five text characters `b'Hi'`. | `file_img: [{"sample.bin":"SGk="}]` |
 

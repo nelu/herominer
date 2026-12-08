@@ -1,11 +1,12 @@
-"""Scheduler for automating tasks execution"""
+"""Event-driven asyncio scheduler for automating task execution."""
 
 import time
 
 from .. import jobs, settings
 from .helper import CONFIG_LOCK, get_configured_tasks, schedule_tasks, schedule_task
 from ..game import tasks, close_game, game_is_open
-from ..utils.events import run_handle_events, register_event
+from ..utils.bus import bus
+from ..utils.events import ingest_remote_event, register_event, run_handle_events
 from ..utils.service import check_shutdown
 from ..utils import store
 from ..utils.log import logger
@@ -13,6 +14,7 @@ from ..utils.log import logger
 log = logger(__name__)
 
 _last_idle_check = 0.0
+_runner: jobs.AsyncTaskRunner | None = None
 
 
 def check_idle():
@@ -75,10 +77,39 @@ def keep_running():
     return True
 
 
+def _wake_runner():
+    if _runner is not None:
+        _runner.wake()
+
+
+def _stop_runner():
+    if _runner is not None:
+        _runner.stop()
+
+
+def _on_bus_event(_topic, payload):
+    ingest_remote_event(_topic, payload)
+    _wake_runner()
+
+
+def _on_bus_shutdown(_topic, _payload):
+    _stop_runner()
+
+
+def _tick():
+    run_handle_events()
+    if not keep_running():
+        _stop_runner()
+
+
 def run_scheduled_tasks():
+    global _runner
     from .daily import run_all_tasks as DailyTasks
     from .hourly import run_all_tasks as HourlyTasks
 
+    bus.ensure_started()
+    bus.subscribe("event.", _on_bus_event)
+    bus.subscribe("control.shutdown", _on_bus_shutdown)
     register_event("schedule_task", handle_schedule_task)
 
     tasks.schedule_game_tasks()
@@ -99,13 +130,12 @@ def run_scheduled_tasks():
     store.prune_task_schedules(active)
 
     jobs.enqueue_initial_due()
-    consumer = jobs.DaemonConsumer(jobs.get_huey(), workers=1, worker_type='thread')
-    consumer.start()
-    log.info("Multi-task scheduler started...")
+    _runner = jobs.AsyncTaskRunner(on_tick=_tick)
+    log.info("Asyncio multi-task scheduler started...")
 
     try:
-        while keep_running():
-            run_handle_events()
-            time.sleep(1)
+        _runner.run()
     finally:
-        consumer.stop()
+        bus.unsubscribe("event.", _on_bus_event)
+        bus.unsubscribe("control.shutdown", _on_bus_shutdown)
+        _runner = None

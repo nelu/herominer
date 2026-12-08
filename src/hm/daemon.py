@@ -1,34 +1,52 @@
-"""Core game mechanics and logic with SQLite-backed state"""
+"""Core game mechanics and logic coordinated via ZeroMQ and asyncio."""
+import os
 import signal
 
 from . import state
-from .utils.service import clear_shutdown, GracefulExit
+from .utils.bus import bus, send_control
+from .utils.service import clear_shutdown, request_shutdown, GracefulExit
 from .utils.session import status
-from .web import WebServer
 from .web.websocket_server import SocketIOWebServer
 from .utils.log import logger
 
 log = logger(__name__)
 
-#httpserver = DjangoServer(port=80)
-# httpserver = WebServer()
 httpserver = SocketIOWebServer()
 
+
+def _register_bus_rpcs():
+    from .tasks.scheduler import handle_schedule_task
+
+    def rpc_ping(_args):
+        return {"pid": os.getpid()}
+
+    def rpc_shutdown(_args):
+        signal_shutdown("rpc")
+        return {"stopping": True}
+
+    def rpc_schedule_task(args):
+        handle_schedule_task(args)
+        return {"scheduled": True}
+
+    bus.register_rpc("ping", rpc_ping)
+    bus.register_rpc("shutdown", rpc_shutdown)
+    bus.register_rpc("schedule_task", rpc_schedule_task)
 
 
 def start():
     from .tasks import scheduler
 
-    signal.signal(signal.SIGINT, signal_shutdown)  # Handle Ctrl+C (SIGINT)
-    signal.signal(signal.SIGTERM, signal_shutdown)  # Handle termination (SIGTERM)
+    signal.signal(signal.SIGINT, signal_shutdown)
+    signal.signal(signal.SIGTERM, signal_shutdown)
 
-    # Start server in background
+    clear_shutdown()
+    bus.start(bind_tcp=True, write_endpoint_file=True)
+    _register_bus_rpcs()
+
+    # Start web + Socket.IO server in background
     httpserver.start()
-    #start_http_server(port=80, static_path=os.path.join(settings.APP_DATA_DIR, 'web'))
 
-    """Starts the game mechanics"""
     log.info("Hero Wars automation started.")
-    clear_shutdown()  # better be safe
     status().set("started_at")
 
     try:
@@ -40,31 +58,37 @@ def start():
     except Exception:
         stop_workers()
         raise
+    finally:
+        stop_workers()
 
     return True
 
+
 def stop_workers():
     httpserver.stop()
-    #stop_http_server()
     from .driver import player as driver
     driver.stop()
+    bus.stop()
+
 
 def stop():
-    """Starts the game mechanics"""
+    """Signal shutdown locally and/or to a running daemon over ZeroMQ."""
     log.info("Signaling shutdown of Hero Wars automation.")
+    resp = send_control("shutdown")
+    if resp and resp.get("ok"):
+        return True
     signal_shutdown()
-
     return True
 
 
 def signal_shutdown(*args):
-    stop_workers()
     log.info("signal_shutdown: {}".format(args))
-    state.STOP_SIGNALED = status().set("game:stop")
+    request_shutdown()
+    stop_workers()
+    state.STOP_SIGNALED = True
 
 
 if __name__ == "__main__":
-
     r = 0
     try:
         r = start()

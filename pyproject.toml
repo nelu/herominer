@@ -21,6 +21,7 @@ dependencies = [
     "python-dotenv==1.1.0",
     "pytimeparse==1.1.8",
     "pywin32==310",
+    "pyzmq==27.3.0",
     "huey==3.5.4",
     "selenium==4.30.0",
     "selenium-wire-lw==3.0.2",

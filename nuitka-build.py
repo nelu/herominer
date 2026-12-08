@@ -81,6 +81,10 @@ try:
     import flask, jinja2, huey, requests, socketio  # noqa: F401
 except Exception:
     pass
+try:
+    import zmq, zmq.asyncio  # noqa: F401
+except Exception:
+    pass
 """
 
 
@@ -94,7 +98,7 @@ def nuitka_options(mode, *, output):
     options = [
         f"--{mode}",
         "--msvc=latest",
-        "--include-data-files=config/app.env=.env",
+        # "--include-data-files=config/app.env.sample=.env",
         "--include-data-dir=src/hm/config=config",
         "--include-data-dir=src/hm/web/static=hm/web/static",
         "--include-data-dir=src/hm/web/templates=hm/web/templates",

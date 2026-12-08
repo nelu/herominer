@@ -49,6 +49,7 @@ python-dotenv==1.1.0
 python-engineio==4.15.1
 python-socketio==5.18.1
 pytimeparse==1.1.8
+pyzmq==27.3.0
 pywin32==310
 requests==2.34.2
 ruamel.yaml==0.19.1

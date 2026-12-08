@@ -5,7 +5,6 @@ import json
 import logging
 from pathlib import Path
 import re
-import sqlite3
 from xml.etree import ElementTree as ET
 
 from flask import Blueprint, Response, request
@@ -167,6 +166,6 @@ def callback(operation):
         return response(reply)
     except CallbackError as exc:
         return response(xml(ok=0, error=exc.code), exc.status)
-    except (store.StoreError, OSError, sqlite3.Error, ValueError, TypeError):
+    except (store.StoreError, OSError, ValueError, TypeError):
         return response(xml(ok=0, error='delivery_uncertain'), 503)
 

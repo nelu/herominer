@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 from datetime import datetime
 from pytimeparse import parse
@@ -8,6 +9,13 @@ from . import store as storage
 from .. import settings
 from .log import logger
 log = logger(__name__)
+
+_entry_cond = threading.Condition()
+
+
+def notify_entry(session_key: str, flag_name: str | None = None) -> None:
+    with _entry_cond:
+        _entry_cond.notify_all()
 
 
 def has_session(what):
@@ -88,10 +96,14 @@ class BaseSessionManager:
         session_key = self._get_session_key()
 
         if mapping:
-            return self.storage.hset(session_key, mapping=mapping)
+            res = self.storage.hset(session_key, mapping=mapping)
+            notify_entry(session_key)
+            return res
 
         flag_data = value if value is not None else datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        return self.storage.hset(session_key, flag_name, flag_data)
+        res = self.storage.hset(session_key, flag_name, flag_data)
+        notify_entry(session_key, flag_name)
+        return res
 
     def is_complete(self, name):
         return self.exists(f"completed_{name}")
@@ -127,8 +139,16 @@ class BaseSessionManager:
         return self.storage.hexists(session_key, flag_name)
 
     def wait_for_entry(self, name, timeout=1000):
-        while not self.exists(name):
-            time.sleep(0.1)
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        with _entry_cond:
+            while not self.exists(name):
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None
+                    _entry_cond.wait(timeout=min(remaining, 1.0))
+                else:
+                    _entry_cond.wait(timeout=1.0)
 
         return self.get(name)
 

@@ -1,20 +1,26 @@
 import asyncio
+from multiprocessing import Process
+import queue as std_queue
 import re
 import json
-from multiprocessing import Process, Queue, Event
+import os
+import threading
 
 import psutil
 import win32gui
 import win32process
+import zmq
 
 from .. import settings
 from .macrorecorder import MacroRecorderDriver
 from .config import JSONConfig
+from .chromedriver import resolve_driver_settings
 from seleniumwire import SeleniumWireOptions
 from seleniumwire.utils import decode
 from seleniumwire_gpl import UndetectedChrome
 from undetected_chromedriver import ChromeOptions
 
+from ..utils.bus import bus
 from ..utils.log import logger
 
 log = logger(__name__)
@@ -67,7 +73,8 @@ class DriverInterface(MacroRecorderDriver):
         super().__init__()
         self.selenium_worker = None
         self.selenium = None
-        self.stop_event = None
+        self._worker_sock = None
+        self._worker_ctx = None
 
     def browser(self):
         if not self.selenium:
@@ -76,10 +83,11 @@ class DriverInterface(MacroRecorderDriver):
 
     @staticmethod
     def get_selenium(conf=settings.SELENIUM_DRIVER):
+        resolved = resolve_driver_settings(conf)
 
         options = ChromeOptions()
-        if conf.get('binary_location'):
-            options.binary_location = conf["binary_location"]
+        if resolved.get('binary_location'):
+            options.binary_location = resolved["binary_location"]
 
         options.add_argument("--enable-unsafe-webgpu")
         options.add_argument("--start-maximized")
@@ -88,46 +96,135 @@ class DriverInterface(MacroRecorderDriver):
         options.add_argument("--ignore-certificate-errors")
         options.add_argument("--allow-insecure-localhost")
         wire_options = SeleniumWireOptions(**conf['seleniumwire_options'])
-        driver = ManagedUndetectedChrome(
-            version_main=conf['driver_version'],
-            headless=conf['headless'],
-            user_data_dir=conf['user_data_dir'],
-            options=options,
-            seleniumwire_options=wire_options,
+
+        driver_kwargs = {
+            'version_main': resolved.get('version_main'),
+            'headless': conf['headless'],
+            'user_data_dir': conf['user_data_dir'],
+            'options': options,
+            'seleniumwire_options': wire_options,
+        }
+        if resolved.get('driver_executable_path'):
+            driver_kwargs['driver_executable_path'] = resolved['driver_executable_path']
+        if resolved.get('driver_cache_dir'):
+            import undetected_chromedriver as uc
+            uc.Patcher.data_path = resolved['driver_cache_dir']
+
+        log.info(
+            "Starting Selenium: browser=%s version_main=%s driver=%s cache=%s",
+            resolved.get('binary_location'),
+            resolved.get('version_main'),
+            resolved.get('driver_executable_path') or 'auto',
+            resolved.get('driver_cache_dir'),
         )
+        driver = ManagedUndetectedChrome(**driver_kwargs)
 
         driver.maximize_window()  # force max
 
         return driver
 
     @staticmethod
-    def wait_for_shutdown(runable_wrapper, queue: Queue, stop_event: Event, *a):
-        resp = runable_wrapper(queue, stop_event, *a)
+    def wait_for_shutdown(runable_wrapper, worker_ep: str, ingest_ep: str | None, *a):
+        if ingest_ep:
+            os.environ["HM_BUS_INGEST_ENDPOINT"] = ingest_ep
 
-        if resp:
-            queue.put({"data": resp})  # ✅ Send result to parent process
-            # Wait for shutdown signal
-            log.info("[do_request] Waiting for worker stop_event...")
-            stop_event.wait()  # ⏳ blocks here until parent sets it
-        else:
-            queue.put({"error": 'invalid', "success": resp})
+        stop_event = threading.Event()
+        result_box: std_queue.Queue = std_queue.Queue(maxsize=1)
+        relay_done = threading.Event()
 
-        player.stop()
+        def zmq_relay():
+            ctx = zmq.Context(io_threads=1)
+            sock = ctx.socket(zmq.PAIR)
+            sock.setsockopt(zmq.LINGER, 0)
+            sock.setsockopt(zmq.RCVTIMEO, 100)
+            sock.connect(worker_ep)
+            sent_result = False
+            try:
+                while not relay_done.is_set():
+                    if not sent_result:
+                        try:
+                            payload = result_box.get_nowait()
+                            sock.send(json.dumps(payload).encode("utf-8"))
+                            sent_result = True
+                            if payload.get("error"):
+                                break
+                        except std_queue.Empty:
+                            pass
+                    try:
+                        raw = sock.recv()
+                        msg = json.loads(raw.decode("utf-8"))
+                        if msg.get("cmd") == "stop":
+                            stop_event.set()
+                            break
+                    except zmq.Again:
+                        continue
+                    except zmq.ZMQError:
+                        stop_event.set()
+                        break
+            finally:
+                sock.close(linger=0)
+                ctx.term()
+
+        relay = threading.Thread(target=zmq_relay, name="hm-selenium-zmq-relay", daemon=True)
+        relay.start()
+
+        try:
+            resp = runable_wrapper(result_box, stop_event, *a)
+            if resp:
+                result_box.put({"data": resp})
+                log.info("[do_request] Waiting for worker stop_event...")
+                stop_event.wait()
+            else:
+                result_box.put({"error": "invalid", "success": resp})
+        finally:
+            relay_done.set()
+            relay.join(timeout=2)
+            if player.selenium:
+                player.stop()
+
+    def _close_worker_channel(self):
+        if self._worker_sock is not None:
+            try:
+                self._worker_sock.close(linger=0)
+            except Exception:
+                pass
+            self._worker_sock = None
+        if self._worker_ctx is not None:
+            try:
+                self._worker_ctx.term()
+            except Exception:
+                pass
+            self._worker_ctx = None
+
+    def _signal_worker_stop(self):
+        if self._worker_sock is not None:
+            try:
+                self._worker_sock.send(json.dumps({"cmd": "stop"}).encode("utf-8"), flags=zmq.NOBLOCK)
+            except zmq.ZMQError:
+                pass
 
     def do_request(self, runable_wrapper, timeout, *args):
-        queue = Queue()
+        self._close_worker_channel()
+        ctx = zmq.Context(io_threads=1)
+        sock = ctx.socket(zmq.PAIR)
+        sock.setsockopt(zmq.LINGER, 0)
+        sock.setsockopt(zmq.RCVTIMEO, int(5 * timeout * 1000))
+        sock.bind(f"tcp://{settings.BUS_HOST}:0")
+        worker_ep = sock.getsockopt_string(zmq.LAST_ENDPOINT)
+        ingest_ep = bus.endpoints.get("ingest")
 
-        self.stop_event = Event()
-        self.selenium_worker = Process(target=self.wait_for_shutdown,
-                                       args=(runable_wrapper, queue, self.stop_event, timeout, *args))
+        self._worker_ctx = ctx
+        self._worker_sock = sock
+        self.selenium_worker = Process(
+            target=self.wait_for_shutdown,
+            args=(runable_wrapper, worker_ep, ingest_ep, timeout, *args),
+        )
         self.selenium_worker.start()
         try:
-            # Wait for result with 5*second timeout
-            response = queue.get(timeout=5*timeout)
+            response = json.loads(sock.recv().decode("utf-8"))
         except Exception as e:
             print(f"[do_request] Timeout waiting for worker response: {e}")
-            # No response in time, try to shut down
-            self.stop_event.set()
+            self._signal_worker_stop()
             self.selenium_worker.join(timeout=5)
 
             if self.selenium_worker.is_alive():
@@ -135,12 +232,11 @@ class DriverInterface(MacroRecorderDriver):
                 self.selenium_worker.terminate()
                 self.selenium_worker.join()
 
+            self._close_worker_channel()
             return False
 
-        # Got response
         if response.get('error'):
-            # Response has error, still need to clean up
-            self.stop_event.set()
+            self._signal_worker_stop()
             self.selenium_worker.join(timeout=5)
 
             if self.selenium_worker.is_alive():
@@ -148,6 +244,7 @@ class DriverInterface(MacroRecorderDriver):
                 self.selenium_worker.terminate()
                 self.selenium_worker.join()
 
+            self._close_worker_channel()
             return False
 
         return response
@@ -222,9 +319,13 @@ class DriverInterface(MacroRecorderDriver):
     def stop(self):
         # from main thread
         if player.selenium_worker:
-            self.stop_event.set()
+            self._signal_worker_stop()
             player.selenium_worker.join(timeout=10)
+            if player.selenium_worker.is_alive():
+                player.selenium_worker.terminate()
+                player.selenium_worker.join(timeout=5)
             self.selenium_worker = None
+            self._close_worker_channel()
 
         # from selenium worker thread/process
         if self.selenium:

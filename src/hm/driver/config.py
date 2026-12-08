@@ -3,13 +3,23 @@
 from .. import settings
 from ..utils import session
 
+import copy
 import json
 import os
+import threading
 
 from ..utils import store
+from ..utils.bus import bus
 from ..utils.log import logger
 
 log = logger(__name__)
+
+_CONFIG_CACHE_LOCK = threading.RLock()
+_CONFIG_CACHE: dict[tuple[str, str, str], dict] = {}
+
+
+def _cache_key(store_key: str) -> tuple[str, str, str]:
+    return (str(settings.STATE_DB_PATH), str(settings.APP_ACTIONS_CONFIG_DIR), store_key)
 
 
 class JSONConfig(dict):
@@ -24,11 +34,20 @@ class JSONConfig(dict):
         self._load_config()
 
     def _load_config(self):
-        """Load the configuration data from SQLite first, then fallback to the filesystem if not found."""
+        """Load configuration from memory cache, SQLite store, or filesystem fallback."""
+        ckey = _cache_key(self.store_key)
+        with _CONFIG_CACHE_LOCK:
+            cached = _CONFIG_CACHE.get(ckey)
+            if cached is not None:
+                self.update(copy.deepcopy(cached))
+                return
+
         try:
             config_data = self.store.get(self.store_key)
             if config_data:
                 self.update(config_data)
+                with _CONFIG_CACHE_LOCK:
+                    _CONFIG_CACHE[ckey] = copy.deepcopy(dict(self))
                 return
         except (store.StoreError, OSError, ValueError, json.JSONDecodeError) as e:
             log.error(f"Warning: Failed to retrieve config from SQLite. Reason: {e}")
@@ -40,9 +59,14 @@ class JSONConfig(dict):
                 with open(source_path, "r", encoding="utf-8") as file:
                     if source_path.endswith(".json"):
                         self.update(json.load(file))  # Load JSON data
-                        r = self.store.set(self.store_key, self)
+                        try:
+                            self.store.set(self.store_key, self)
+                        except (store.StoreError, OSError, ValueError):
+                            pass
                     else:
                         self._load_text_file(file)  # Load non-JSON format
+                with _CONFIG_CACHE_LOCK:
+                    _CONFIG_CACHE[ckey] = copy.deepcopy(dict(self))
             except json.JSONDecodeError:
                 print(f"Warning: {self.file_path} contains invalid JSON. Loading empty config.")
         else:
@@ -54,13 +78,17 @@ class JSONConfig(dict):
         self["content"] = file.read()  # Store entire content as a string
 
     def save(self, write_file=True):
-        """Save the current config state to both the file and SQLite."""
+        """Save the current config state to memory cache, file, and SQLite."""
         write_file and self.save_as(self.file_path)
+        with _CONFIG_CACHE_LOCK:
+            _CONFIG_CACHE[_cache_key(self.store_key)] = copy.deepcopy(dict(self))
         r = False
         try:
             r = self.store.set(self.store_key, self)
         except (store.StoreError, OSError, ValueError) as e:
             log.error(f"Warning: Failed to save config to SQLite. Reason: {e}")
+        if bus.running:
+            bus.publish("config.changed", {"name": self.store_key})
 
         return r
 

@@ -41,7 +41,7 @@ def open_game():
             close_game()
 
         GAME_IS_OPEN = bool(game_stats.update_stats()
-                            and driver.start(action="0_open-browser-game-lobby")
+                            and driver.start(action="main-screen")
                             and back_to_lobby())
 
         GAME_IS_OPEN or log.error('open_game: failed to open game lobby')

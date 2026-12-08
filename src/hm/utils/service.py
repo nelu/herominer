@@ -1,5 +1,6 @@
 """Utility functions for game automation"""
 import importlib
+import threading
 import time
 import os
 
@@ -7,6 +8,7 @@ from .. import state
 from .session import status
 
 PACKAGE_ROOT = __package__.partition('.')[0]
+SHUTDOWN_EVENT = threading.Event()
 
 
 # set the app stop flag
@@ -96,19 +98,27 @@ def run_package(args: dict, log, log_result = True):
 
     return r
 
-def check_shutdown():
-    state.STOP_SIGNALED = status().exists("game:stop")
+def request_shutdown():
+    state.STOP_SIGNALED = True
+    SHUTDOWN_EVENT.set()
+    from .bus import bus
+    if bus.running:
+        bus.publish("control.shutdown", {"pid": os.getpid()})
+    return True
 
+
+def check_shutdown():
+    if SHUTDOWN_EVENT.is_set():
+        state.STOP_SIGNALED = True
     if state.STOP_SIGNALED:
         raise GracefulExit(f"{__name__} received shutdown signal.")
 
-    # self.close()
-    # self.process.terminate()
     return state.STOP_SIGNALED
+
 
 def clear_shutdown():
     state.STOP_SIGNALED = False
-    status().remove("game:stop")
+    SHUTDOWN_EVENT.clear()
 
 def wait(seconds):
     """Pauses execution for a specified time"""
