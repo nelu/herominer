@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Heroes and Tasks App{% endblock %}
+{% block refresh_controls %}{% endblock %}
 
 {% block tab_content %}
 <!-- Dashboard Tab -->
@@ -19,46 +20,148 @@
                         </div>
                     </div>
                     <div class="card-footer">
-                        <button class="btn btn-sm btn-outline-primary" id="viewHeroesBtn">View All Heroes</button>
+                        <a class="btn btn-sm btn-outline-primary" href="/heroes/">View All Heroes</a>
                     </div>
                 </div>
             </div>
             <div class="col-md-6 mb-4">
                 <div class="card h-100">
                     <div class="card-header bg-success text-white">
-                        <h5 class="mb-0"><i class="bi bi-list-check"></i> Tasks Overview</h5>
+                        <h5 class="mb-0"><i class="bi bi-person-circle"></i> Player Overview</h5>
                     </div>
                     <div class="card-body">
-                        <p>Summary of your current tasks and their progress.</p>
-                        <div id="tasks-summary">
-                            <!-- Tasks summary content will be loaded here -->
-                        </div>
+                        <dl class="row mb-3">
+                            <div class="col-6">
+                                <dt><i class="bi bi-coin"></i> Gold</dt>
+                                <dd class="fs-4 mb-0" id="player-gold">—</dd>
+                            </div>
+                            <div class="col-6">
+                                <dt><i class="bi bi-lightning-charge"></i> Energy</dt>
+                                <dd class="fs-4 mb-0" id="player-energy">—</dd>
+                            </div>
+                        </dl>
+                        <dl class="mb-0">
+                            <div class="d-flex justify-content-between align-items-center gap-2 border-top py-2">
+                                <dt><i class="bi bi-envelope"></i> Mail</dt>
+                                <dd class="badge bg-secondary mb-0" id="menu-mail">Unknown</dd>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center gap-2 border-top py-2">
+                                <dt><i class="bi bi-calendar-event"></i> Special Events</dt>
+                                <dd class="badge bg-secondary mb-0" id="menu-special-events">Unknown</dd>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center gap-2 border-top py-2">
+                                <dt><i class="bi bi-calendar-event"></i> Season Events</dt>
+                                <dd class="badge bg-secondary mb-0" id="menu-season-events">Unknown</dd>
+                            </div>
+                        </dl>
                     </div>
                     <div class="card-footer">
-                        <button class="btn btn-sm btn-outline-success" id="viewTasksBtn">View All Tasks</button>
+                        <small class="d-block text-muted" id="dashboard-refreshed" role="status">Loading dashboard…</small>
+                        <small class="d-block text-danger" id="dashboard-error" role="status"></small>
                     </div>
                 </div>
             </div>
         </div>
+        <section class="card" aria-labelledby="driver-title">
+            <div class="card-header"><h5 class="mb-0" id="driver-title"><i class="bi bi-cpu"></i> Driver</h5></div>
+            <div class="card-body">
+                {% for key, label in [('chromium', 'Chromium'), ('macro-recorder', 'Macro Recorder')] %}
+                <div class="d-flex align-items-center gap-2 py-2" data-driver="{{ key }}">
+                    <strong>{{ label }}</strong><span class="badge bg-secondary driver-state">Unknown</span>
+                    <button class="btn btn-sm btn-outline-success ms-auto" data-action="start" aria-label="Start {{ label }}" disabled>Start</button>
+                    <button class="btn btn-sm btn-outline-danger" data-action="kill" aria-label="Kill {{ label }}" disabled>Kill</button>
+                </div>
+                <small class="text-danger" id="{{ key }}-error" role="status"></small>
+                {% endfor %}
+            </div>
+            <div class="card-footer text-muted" id="driver-connection" role="status">Connecting…</div>
+        </section>
     </div>
 </div>
 {% endblock %}
 
 {% block body_scripts %}
 <script>
-    function loadDashboard(isAuto = false) {
-        // Example: load data into #heroes-summary and #tasks-summary
-        $('#heroes-summary').html('<em>Hero stats will go here...</em>');
-        $('#tasks-summary').html('<em>Task stats will go here...</em>');
-        $('#lastUpdated').html(`${formatLastUpdated()} <span class="badge bg-info">Dashboard updated</span>`);
+    const balanceFormat = new Intl.NumberFormat();
+
+    function renderBalance(id, value) {
+        $(id).text(value === null ? '—' : balanceFormat.format(BigInt(value)));
     }
 
-    refreshFunction = loadDashboard;
+    function renderMarker(id, value) {
+        const flagged = value === true;
+        $(id).text(flagged ? 'Flagged' : value === false ? 'Not flagged' : 'Unknown')
+             .toggleClass('bg-warning text-dark', flagged)
+             .toggleClass('bg-secondary', !flagged);
+    }
+
+    function renderPlayer({player, menu, error}) {
+        if (error) {
+            $('#dashboard-error').text('Player status is unavailable.');
+        } else {
+            renderBalance('#player-gold', player.gold);
+            renderBalance('#player-energy', player.energy);
+            renderMarker('#menu-mail', menu.mail);
+            renderMarker('#menu-special-events', menu['special-events']);
+            renderMarker('#menu-season-events', menu['season-events']);
+            $('#dashboard-error').text('');
+            $('#dashboard-refreshed').text(`Last update: ${new Date().toLocaleTimeString()}`);
+        }
+    }
 
     $(document).ready(function () {
+        $('#heroes-summary').html('<em>Hero stats will go here...</em>');
         $('#dashboard-container').append(renderLogWidget({ containerId: 'logs-container' }));
 
-        loadDashboard();
+        const socket = liveSocket();
+        const rows = $('[data-driver]');
+        let latest = {};
+        const labels = {running: 'Running', stopped: 'Stopped', unmanaged: 'Running · unmanaged',
+            starting: 'Starting…', stopping: 'Stopping…', unknown: 'Unknown'};
+
+        function renderDrivers(data) {
+            latest = data;
+            rows.each(function () {
+                const row = $(this), key = row.data('driver');
+                const {state = 'unknown', error} = data[key] || {};
+                row.find('.driver-state').text(labels[state]).toggleClass('bg-success', state === 'running')
+                    .toggleClass('bg-secondary', state !== 'running');
+                row.find('[data-action=start]').prop('disabled', !socket.connected || state !== 'stopped');
+                row.find('[data-action=kill]').prop('disabled', !socket.connected || state !== 'running');
+                $('#' + key + '-error').text(error || '');
+            });
+        }
+        function disconnected() {
+            renderDrivers({});
+            $('#driver-connection').text('Disconnected · waiting to reconnect');
+            $('#dashboard-error').text('Disconnected. Player values may be out of date.');
+        }
+        function subscribe() {
+            $('#driver-connection').text('Connected · awaiting driver status');
+            socket.emit('dashboard_subscribe');
+        }
+        socket.on('dashboard_status', renderPlayer);
+        socket.on('driver_status', data => {
+            renderDrivers(data);
+            $('#driver-connection').text('Live · status updates automatically');
+        });
+        socket.on('disconnect', disconnected);
+        socket.on('connect_error', disconnected);
+        socket.on('connect', subscribe);
+        if (socket.connected) subscribe();
+
+        rows.on('click', 'button', function () {
+            const row = $(this).closest('[data-driver]');
+            const driver = row.data('driver'), action = $(this).data('action');
+            if (!socket.connected || (action === 'kill' && !confirm(`Stop ${row.find('strong').text()}?`))) return;
+            row.find('button').prop('disabled', true);
+            socket.timeout(5000).emit('driver_command', {driver, action}, (err, reply) => {
+                if (err || !reply?.ok) {
+                    renderDrivers(latest);
+                    $('#' + driver + '-error').text(reply?.error || 'Command acknowledgement unavailable.');
+                }
+            });
+        });
 
     });
 </script>

@@ -1,5 +1,6 @@
 ﻿import os
 import subprocess
+import threading
 import time
 
 import pyperclip
@@ -19,6 +20,33 @@ class MacroRecorderDriver:
         self.run_inputs = {}
         self.process = None
         self.exit_result = None
+        self.recorder_lock = threading.RLock()
+        self._recorders = []  # Popen handles, including a resident launched idle
+        self._playback_token = None
+        self._cancelled_token = None
+
+    def owned_recorders(self):
+        with self.recorder_lock:
+            self._recorders[:] = [p for p in self._recorders if p.poll() is None]
+            return list(self._recorders)
+
+    def start_recorder(self):
+        with self.recorder_lock:
+            if self._playback_token or self.owned_recorders() or self.is_running():
+                raise RuntimeError('Macro Recorder is already in use')
+            self._recorders.append(subprocess.Popen([settings.ACTION_DRIVER_LOCATION]))
+
+    def kill_recorder(self, expected):
+        with self.recorder_lock:
+            processes = self.owned_recorders()
+            if not processes or processes != expected:
+                raise RuntimeError('Macro Recorder session changed; try again')
+            if self._playback_token:
+                playback.revoke(self._playback_token)
+                self._cancelled_token = self._playback_token
+            for proc in processes:
+                proc.terminate()
+                proc.wait(timeout=5)
 
     def close_browser(self):
         return self.play_action(action="0_close-browser", timeout=10)
@@ -150,9 +178,13 @@ class MacroRecorderDriver:
             self.write_run_inputs(self.run_inputs)
             run_handle_events()
             self.exit_result = None
-            playback.arm(token)
-            self.process = self.play_file(action)
-            launched = True
+            with self.recorder_lock:
+                self.owned_recorders()
+                playback.arm(token)
+                self.process = self.play_file(action)
+                self._recorders.append(self.process)
+                self._playback_token = token
+                launched = True
             start_time = time.monotonic()
 
             run_state, value = playback.wait_for_completion(token, timeout, stop_check=run_handle_events)
@@ -182,10 +214,12 @@ class MacroRecorderDriver:
                     or self.exit_result)
 
         finally:
-            playback.revoke(token)
-            if launched and not completed:
-                self._terminate_playback()  # failure intentionally leaves 'stopping' in place
-            playback.release(token)
+            with self.recorder_lock:
+                playback.revoke(token)
+                if launched and not completed and self._cancelled_token != token:
+                    self._terminate_playback()  # failure intentionally leaves 'stopping' in place
+                self._playback_token = self._cancelled_token = None
+                playback.release(token)
 
     def _terminate_playback(self):
         """The -play process can hand off to a resident player. Wait for both."""

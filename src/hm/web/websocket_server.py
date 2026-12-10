@@ -3,8 +3,10 @@ import threading
 import time
 
 from flask_socketio import SocketIO
+from flask import request
 
 from . import WebServer
+from .live_dashboard import LiveDashboard
 from ..jobs import task_changed
 from ..utils.bus import bus
 
@@ -14,6 +16,7 @@ class SocketIOWebServer(WebServer):
         super().__init__(*args, **kwargs)
 
         self.socketio = SocketIO(self.app, async_mode='threading')
+        self.dashboard = LiveDashboard(self.socketio)
 
         self._stop_event = threading.Event()
         self._server_thread = None
@@ -28,7 +31,8 @@ class SocketIOWebServer(WebServer):
             print("WebSocket client connected")
 
         @self.socketio.on('disconnect')
-        def on_disconnect():
+        def on_disconnect(reason=None):
+            self.dashboard.disconnect(request.sid)
             print("WebSocket client disconnected")
 
         task_changed.connect(self._on_task_changed, weak=False)
@@ -60,10 +64,12 @@ class SocketIOWebServer(WebServer):
 
     def start(self, threaded=True):
         self._stop_event.clear()
+        self.dashboard.closed = False
         bus.ensure_started()
         if not self._subscribed:
             bus.subscribe("log.", self._on_bus_log)
             bus.subscribe("task.changed", self._on_bus_task_changed)
+            bus.subscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = True
 
         def run_server():
@@ -79,9 +85,11 @@ class SocketIOWebServer(WebServer):
     def stop(self):
         print("Stopping WebSocket server")
         self._stop_event.set()
+        self.dashboard.stop()
         if self._subscribed:
             bus.unsubscribe("log.", self._on_bus_log)
             bus.unsubscribe("task.changed", self._on_bus_task_changed)
+            bus.unsubscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = False
         task_changed.disconnect(self._on_task_changed)
         if self._server_thread and self._server_thread.is_alive():

@@ -88,6 +88,11 @@
 
     <script>
 
+        let pageSocket;
+        function liveSocket() {
+            return pageSocket ??= io({transports: ['websocket']});
+        }
+
         function renderLogWidget({containerId = "logs-container", title = "Realtime Logs"} = {}) {
             const maxEntries = 5000;
             const html = `
@@ -102,7 +107,7 @@
 
             let ele = $(html);
             // Connect to Socket.IO
-            const socket = io();
+            const socket = liveSocket();
 
             const logsContainer = ele.find('#logs-container');
             socket.on('log', function (data) {
@@ -200,7 +205,7 @@
             <h1><i class="bi bi-shield-fill"></i> Hero Miner Management</h1>
             <p class="lead">Manage your heroes and tasks in one place</p>
         </div>
-        <div class="col-auto">
+        {% block refresh_controls %}<div class="col-auto">
             <div class="btn-group me-2">
                 <button class="btn btn-primary" id="refreshBtn">
                     <i class="bi bi-arrow-clockwise"></i> Refresh
@@ -211,7 +216,7 @@
                 </button>
             </div>
             <small class="d-block text-muted mt-1" id="lastUpdated"></small>
-        </div>
+        </div>{% endblock %}
     </div>
     {% endblock %}
 

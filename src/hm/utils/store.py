@@ -1,5 +1,5 @@
 """Portable SQLite state used by the daemon, web server and Huey worker."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 import sqlite3
 import threading
@@ -20,6 +20,18 @@ _log_writes = 0
 _log_lock = threading.Lock()
 _schedule_lock = threading.RLock()
 _schedule_cache: dict[Path, dict[str, dict]] = {}
+DASHBOARD_FIELDS = {'player': ('gold', 'energy'), 'menu': ('mail', 'special-events', 'season-events')}
+
+
+def _dashboard_changed(name, fields=None):
+    watched = DASHBOARD_FIELDS.get(name)
+    if watched and (fields is None or any(field in watched for field in fields)):
+        # A best-effort wakeup, never part of the database transaction.
+        from .events import publish_event
+        try:
+            publish_event('dashboard_changed', {})
+        except Exception:
+            pass  # The server also reconciles missed notifications and TTL expiry.
 
 SCHEMA = """
 create table if not exists kv (
@@ -189,6 +201,31 @@ def hget(name, field):
     return row[0] if row else None
 
 
+def read_hash_fields(fields):
+    """Read selected (name, field) pairs without initializing or pruning state."""
+    fields = tuple(fields)
+    if not fields:
+        return {}
+    try:
+        path = _path().resolve()
+        path.stat()
+        placeholders = ', '.join('(?, ?)' for _ in fields)
+        params = [part for pair in fields for part in pair]
+        with closing(sqlite3.connect(f'{path.as_uri()}?mode=ro', uri=True, timeout=5)) as db:
+            rows = db.execute(
+                'select f.name, f.field, f.value from hash_field f '
+                'left join hash_meta m on m.name = f.name '
+                f'where (f.name, f.field) in (values {placeholders}) '
+                'and (m.expires_at is null or m.expires_at > ?)',
+                (*params, time.time()),
+            )
+            return {(name, field): _loads(value) for name, field, value in rows}
+    except FileNotFoundError:
+        return {}
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise StoreError(str(exc)) from exc
+
+
 def hset(name, key=None, value=None, mapping=None):
     created = 0
     with _tx(immediate=True) as db:
@@ -203,6 +240,7 @@ def hset(name, key=None, value=None, mapping=None):
                        'on conflict(name, field) do update set value=excluded.value',
                        (name, field, _dumps(field_value)))
             created += 0 if current else 1
+    _dashboard_changed(name, entries)
     return created
 
 
@@ -223,7 +261,10 @@ def hexists(name, field):
 
 def hdel(name, field):
     with _tx() as db:
-        return db.execute('delete from hash_field where name=? and field=?', (name, field)).rowcount
+        removed = db.execute('delete from hash_field where name=? and field=?', (name, field)).rowcount
+    if removed:
+        _dashboard_changed(name, (field,))
+    return removed
 
 
 def hlen(name):
@@ -258,7 +299,9 @@ def delete_hash(name):
     with _tx(immediate=True) as db:
         removed = db.execute('delete from hash_field where name=?', (name,)).rowcount
         meta = db.execute('delete from hash_meta where name=?', (name,)).rowcount
-        return 1 if removed or meta else 0
+    if removed or meta:
+        _dashboard_changed(name)
+    return 1 if removed or meta else 0
 
 
 def increment(name, field, amount=1):
@@ -272,7 +315,8 @@ def increment(name, field, amount=1):
         db.execute('insert into hash_field (name, field, value) values (?, ?, ?) '
                    'on conflict(name, field) do update set value=excluded.value',
                    (name, field, _dumps(current + amount)))
-        return 0 if row else 1
+    _dashboard_changed(name, (field,))
+    return 0 if row else 1
 
 
 def append(name, field, value):
@@ -283,7 +327,8 @@ def append(name, field, value):
         db.execute('insert into hash_field (name, field, value) values (?, ?, ?) '
                    'on conflict(name, field) do update set value=excluded.value',
                    (name, field, _dumps((current or '') + value)))
-        return 0 if row else 1
+    _dashboard_changed(name, (field,))
+    return 0 if row else 1
 
 
 def append_event(channel, data):

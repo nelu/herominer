@@ -51,13 +51,17 @@ def open_game():
     return GAME_IS_OPEN
 
 
-def close_game():
+def invalidate_session():
     global GAME_IS_OPEN
     from . import lobby
     lobby.ON_LOBBY_SCREEN = 0
     GAME_IS_OPEN = False
-    close_result = driver.stop()
     game_stats.reset_stats()
+
+
+def close_game():
+    invalidate_session()
+    driver.stop()
 
 
 # nice for task scheduling

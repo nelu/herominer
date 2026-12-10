@@ -197,6 +197,10 @@ class ZeroMQAsyncArchitectureTests(unittest.TestCase):
         with patch("hm.driver.player", drv):
             resp = drv.do_request(_child_worker_task, 5, "payload-1")
             self.assertEqual(resp, {"data": {"echo": "payload-1", "timeout": 5}})
+            worker = drv.selenium_worker
+            again = drv.do_request(_child_worker_task, 5, 'payload-2')
+            self.assertEqual(again['data']['echo'], 'payload-2')
+            self.assertIs(drv.selenium_worker, worker)
             self.assertTrue(log_seen.wait(2))
             self.assertIn("child-hello-zmq", logged)
             drv._signal_worker_stop()
