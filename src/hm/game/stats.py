@@ -1,7 +1,7 @@
 import time
 
 from .. import state
-from ..driver import player
+from ..driver import BrowserCommandError, player
 from ..settings import APP_GAME_URL
 from ..utils.log import logger
 from ..utils.data_model import DataModel
@@ -10,21 +10,23 @@ from ..utils.service import GracefulExit
 log = logger(__name__)
 
 
-def fetch_stats(timeout=100,  close_tab=False):
+def fetch_stats(session, stop, timeout=100, close_tab=False):
     browser = None
     try:
-        browser = player.browser()  # start seleniumwire
+        browser = session.browser()
+        browser.set_page_load_timeout(timeout)
+        del browser.requests  # Only consider traffic from this navigation.
         browser.get(APP_GAME_URL)
 
     except (KeyboardInterrupt, GracefulExit) as e:
         raise
     except Exception as e:
         log.exception(f'get_game_stats: Failed to start driver {e}')
-        player.stop()
+        session.quit()
         return False
 
     start = time.time()
-    while time.time() - start < timeout:
+    while time.time() - start < timeout and not stop.is_set():
         if state.STOP_SIGNALED:
             raise GracefulExit()
         try:
@@ -36,30 +38,29 @@ def fetch_stats(timeout=100,  close_tab=False):
             raise
         except Exception as e:
             log.exception('get_game_stats: wait_for_request failure')
-            player.stop()
-            continue
+            return False
 
-        matches = player.ajax_requests(url_pattern=r".*\/api\/$",
+        matches = session.ajax_requests(url_pattern=r".*\/api\/$",
                                        body_pattern=r".*userGetInfo.*",
                                        content_type_filter=None)
         if matches.__len__():
             item = matches.pop()
             data = item.get('data') and item['data'].get('results')
             if data:
+                if close_tab:
+                    session.close_selenium()
                 return data
             else:
                 log.error('get_game_stats: Failed to get game stats - result: ', item)
                 # retry
-
-
+        stop.wait(.2)
     log.error('get_game_stats: Failed to get game stats')
-    player.close_selenium()
-    #close_tab and player.close_selenium()
+    session.close_selenium()
 
     return False
 
 
-def fetch_stats_wrap(queue, stop_event, timeout=100, max_retries=5, close_tab=False):
+def fetch_stats_with_retries(session, stop_event, attempt_timeout=100, max_retries=5, close_tab=False):
     response = None
     for attempt in range(max_retries):
         if stop_event.is_set():
@@ -67,7 +68,7 @@ def fetch_stats_wrap(queue, stop_event, timeout=100, max_retries=5, close_tab=Fa
             break
 
         log.info(f"fetch_stats_wrap: Attempting to get stats (attempt {attempt + 1}/{max_retries})")
-        response = fetch_stats(timeout=timeout, close_tab=close_tab)
+        response = fetch_stats(session, stop_event, timeout=attempt_timeout, close_tab=close_tab)
 
         if response:
             break
@@ -99,11 +100,13 @@ class GameStats:
         return self.data.get_item(field)
 
     def get_stats(self, timeout=100, max_retries=5, close_tab=False):
-        response = player.do_request(fetch_stats_wrap, timeout, max_retries, close_tab)
-
-        if response:
-            self.api_response = response['data']
-
+        try:
+            self.api_response = player.request('fetch_stats', timeout=5 * timeout,
+                                               attempt_timeout=timeout, max_retries=max_retries,
+                                               close_tab=close_tab)
+        except (BrowserCommandError, EOFError, OSError):
+            log.exception('Failed to fetch browser stats')
+            self.api_response = None
         return self.api_response
         # return fetch_stats( timeout=100, max_retries=5, close_tab=False)
 

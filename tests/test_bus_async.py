@@ -8,16 +8,10 @@ import unittest
 from unittest.mock import patch
 
 from hm import jobs, playback, settings
-from hm.driver import DriverInterface
+from hm.driver import BrowserCommandError, DriverInterface
 from hm.tasks import helper
 from hm.utils import bus as bus_mod
 from hm.utils import events, log as log_mod, service, session, store
-
-
-def _child_worker_task(_queue, stop_event, timeout, value):
-    child_log = log_mod.logger("hm.test_child")
-    child_log.info("child-hello-zmq")
-    return {"echo": value, "timeout": timeout}
 
 
 class ZeroMQAsyncArchitectureTests(unittest.TestCase):
@@ -182,31 +176,25 @@ class ZeroMQAsyncArchitectureTests(unittest.TestCase):
         t.join(timeout=1)
         self.assertEqual(val, "yes")
 
-    def test_driver_do_request_over_zmq_pair(self):
+    def test_named_worker_commands_recover_after_error_and_publish_logs(self):
         logged = []
         log_seen = threading.Event()
 
         def on_log(_topic, payload):
             logged.append(payload.get("message"))
-            if payload.get("message") == "child-hello-zmq":
+            if payload.get("message") == "Browser command failed: missing":
                 log_seen.set()
 
         bus_mod.bus.start(bind_tcp=True, write_endpoint_file=False)
         bus_mod.bus.subscribe("log.", on_log)
         drv = DriverInterface()
-        with patch("hm.driver.player", drv):
-            resp = drv.do_request(_child_worker_task, 5, "payload-1")
-            self.assertEqual(resp, {"data": {"echo": "payload-1", "timeout": 5}})
-            worker = drv.selenium_worker
-            again = drv.do_request(_child_worker_task, 5, 'payload-2')
-            self.assertEqual(again['data']['echo'], 'payload-2')
-            self.assertIs(drv.selenium_worker, worker)
-            self.assertTrue(log_seen.wait(2))
-            self.assertIn("child-hello-zmq", logged)
-            drv._signal_worker_stop()
-            drv.selenium_worker.join(timeout=5)
-            drv.selenium_worker = None
-            drv._close_worker_channel()
+        self.addCleanup(drv.stop_chromium)
+        with self.assertRaisesRegex(BrowserCommandError, 'missing'):
+            drv.request('missing', timeout=20)
+        worker = drv.selenium_worker
+        self.assertIsNone(drv.request('fetch_stats', timeout=10, max_retries=0))
+        self.assertIs(drv.selenium_worker, worker)
+        self.assertTrue(log_seen.wait(2))
 
 
 if __name__ == "__main__":

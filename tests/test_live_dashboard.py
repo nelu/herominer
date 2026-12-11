@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from hm import settings
 from hm.driver import DriverInterface
-from hm.driver.control import open_game_url
+from hm.driver.worker import open_game
 from hm.utils import store
 from hm.utils.bus import bus
 from hm.web.websocket_server import SocketIOWebServer
@@ -98,8 +98,7 @@ class LiveDashboardTests(unittest.TestCase):
 
     def test_browser_opens_game_and_rejects_replaced_session(self):
         browser = Mock()
-        with patch.object(self.driver, 'browser', return_value=browser):
-            open_game_url(None, None, 30)
+        open_game(Mock(browser=Mock(return_value=browser)), None)
         browser.get.assert_called_once_with(settings.APP_GAME_URL)
 
         original, replacement = Mock(), Mock()

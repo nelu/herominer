@@ -1,5 +1,6 @@
 import glob
 import os
+from uuid import uuid4
 from urllib.parse import urlparse
 from .. import settings
 from ..driver import player as driver
@@ -96,9 +97,15 @@ def remove_file(name):
 
 def check_bonus_links():
     log.info("check_bonus_links: Social pages for bonus links")
-    # we are not using selenium
     close_game()
-    has_new = driver.start("social/collect-fb-bonuses")
+    try:
+        links = driver.request('collect_bonus_links', timeout=150, url=settings.BONUS_PAGE_URL)
+        if links:
+            # Preserve the pending-file handoff to open_latest_links/chat.
+            session.persist(f'latest-links-{uuid4().hex}.txt', '\n'.join(links), settings.APP_SOCIAL_DIR)
+        has_new = bool(links)
+    finally:
+        driver.stop_chromium()  # Release the profile before launching playback.
 
     log.debug(f"check_bonus_links: has new links - {has_new}")
 

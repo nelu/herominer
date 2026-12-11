@@ -1,7 +1,6 @@
 import asyncio
 import json
 from multiprocessing import Array, Event, Pipe, Process
-import queue as std_queue
 import re
 import os
 import threading
@@ -10,7 +9,7 @@ import time
 import psutil
 import win32gui
 import win32process
-import zmq
+from uuid import uuid4
 
 from .. import settings
 from .macrorecorder import MacroRecorderDriver
@@ -69,22 +68,14 @@ class ManagedUndetectedChrome(UndetectedChrome):
                     self._wire_backend_stopped = True
 
 
-class DriverInterface(MacroRecorderDriver):
-    def __init__(self, **kwargs):
-        super().__init__()
-        self.selenium_worker = None
+class SeleniumSession:
+    def __init__(self, identity=None):
         self.selenium = None
-        self._worker_sock = None
-        self._worker_ctx = None
-        self._requests = threading.RLock()
-        self._lifecycle = threading.RLock()
-        self._commands = self._stop_event = self._browser_identity = None
-        self._in_worker = False
+        self._browser_identity = identity
 
     def browser(self):
-        if self.selenium and self._browser_identity is not None and self._browser_identity[0] and not self.owned_browser():
-            self.selenium.quit()
-            self.selenium = None
+        if self.selenium and self._browser_identity is not None and self._browser_identity[0] and not owned_process(self._browser_identity, 0):
+            self.quit()
         if not self.selenium:
             self.selenium = self.get_selenium()
             if self._browser_identity is not None:
@@ -140,52 +131,43 @@ class DriverInterface(MacroRecorderDriver):
 
         return driver
 
-    @staticmethod
-    def wait_for_shutdown(commands, stop_event, identity, worker_ep, ingest_ep):
-        if ingest_ep:
-            os.environ["HM_BUS_INGEST_ENDPOINT"] = ingest_ep
-
-        player._browser_identity = identity
-        player._in_worker = True
-        ctx = zmq.Context()
-        sock = ctx.socket(zmq.PAIR)
-        sock.connect(worker_ep)
-        try:
-            while not stop_event.is_set():
-                if not commands.poll(0.2):
-                    continue
-                func, args = commands.recv()
-                result = func(std_queue.Queue(), stop_event, *args)
-                sock.send_json({'data': result} if result else {'error': 'invalid'})
-                if not result:
-                    break
-        except EOFError:
-            pass
-        finally:
+    def quit(self):
+        if self.selenium is not None:
             try:
-                if player.selenium:
-                    player.selenium.quit()
+                self.selenium.quit()
             finally:
-                commands.close()
-                sock.close(linger=100)
-                ctx.term()
+                self.selenium = None
+
+
+def owned_process(identity, offset):
+    if identity is not None:
+        pid, created = identity[offset:offset+2]
+        if pid:
+            try:
+                proc = psutil.Process(int(pid))
+                if proc.create_time() == created and proc.is_running():
+                    return proc
+            except psutil.NoSuchProcess:
+                pass
+    return None
+
+
+class BrowserCommandError(RuntimeError):
+    """The worker handled the request but the browser operation failed."""
+
+
+class BrowserClient:
+    def __init__(self):
+        super().__init__()
+        self.selenium_worker = None
+        self._requests = threading.RLock()
+        self._lifecycle = threading.RLock()
+        self._commands = self._stop_event = self._browser_identity = None
 
     def _close_worker_channel(self):
         if self._commands is not None:
             self._commands.close()
             self._commands = None
-        if self._worker_sock is not None:
-            try:
-                self._worker_sock.close(linger=0)
-            except Exception:
-                pass
-            self._worker_sock = None
-        if self._worker_ctx is not None:
-            try:
-                self._worker_ctx.term()
-            except Exception:
-                pass
-            self._worker_ctx = None
 
     def _signal_worker_stop(self):
         if self._stop_event is not None:
@@ -195,66 +177,63 @@ class DriverInterface(MacroRecorderDriver):
         if self.owned_browser():
             raise RuntimeError('The previous browser is still running without its Selenium worker')
         self._close_worker_channel()
-        ctx = zmq.Context(io_threads=1)
-        sock = ctx.socket(zmq.PAIR)
-        sock.setsockopt(zmq.LINGER, 0)
-        sock.bind(f"tcp://{settings.BUS_HOST}:0")
-        worker_ep = sock.getsockopt_string(zmq.LAST_ENDPOINT)
+        from .worker import run_worker
         ingest_ep = bus.endpoints.get("ingest")
-
-        self._worker_ctx = ctx
-        self._worker_sock = sock
-        reader, self._commands = Pipe(duplex=False)
+        child, self._commands = Pipe()
         self._stop_event = Event()
         self._browser_identity = Array('d', 4)
         self.selenium_worker = Process(
-            target=self.wait_for_shutdown,
-            args=(reader, self._stop_event, self._browser_identity, worker_ep, ingest_ep),
+            target=run_worker,
+            args=(child, self._stop_event, self._browser_identity, ingest_ep),
         )
         try:
             self.selenium_worker.start()
+        except Exception:
+            self.selenium_worker = None
+            self._close_worker_channel()
+            raise
         finally:
-            reader.close()
+            child.close()
 
-    def do_request(self, runable_wrapper, timeout, *args):
-        # Only the request owner touches the result socket. Stop uses a separate
-        # multiprocessing event and can interrupt a pending receive safely.
+    def request(self, command, timeout, **args):
+        """Execute a named operation on the managed session, one at a time."""
         with self._requests:
             with self._lifecycle:
-                if not self.selenium_worker or not self.selenium_worker.is_alive():
+                if self.selenium_worker and not self.selenium_worker.is_alive():
+                    self.stop_chromium()
+                if self.selenium_worker is None:
                     self._spawn_worker()
                 worker, stopped = self.selenium_worker, self._stop_event
-                assert worker and stopped and self._commands and self._worker_sock
-                try:
-                    self._commands.send((runable_wrapper, (timeout, *args)))
-                except (BrokenPipeError, EOFError):
-                    self._signal_worker_stop()
-            deadline = time.monotonic() + 5 * timeout
-            while time.monotonic() < deadline and not stopped.is_set():
-                if self._worker_sock.poll(200):
-                    response = self._worker_sock.recv_json()
-                    if isinstance(response, dict) and 'data' in response:
-                        return response
-                    break
-                if not worker.is_alive():
-                    break
-            self.stop_chromium()
-            return False
-
-    def _owned_process(self, offset):
-        if self._browser_identity is not None:
-            pid, created = self._browser_identity[offset:offset+2]
-            if pid:
-                try:
-                    proc = psutil.Process(int(pid))
-                    if proc.create_time() == created and proc.is_running():
-                        return proc
-                except psutil.NoSuchProcess:
-                    pass
-        return None
+                channel = self._commands
+                assert worker and stopped and channel
+            request_id = uuid4().hex
+            deadline = time.monotonic() + timeout
+            try:
+                channel.send({'id': request_id, 'command': command, 'args': args})
+                while not stopped.is_set():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError(f'{command}: Selenium worker timed out')
+                    if channel.poll(min(.2, remaining)):
+                        reply = channel.recv()
+                        if reply['id'] != request_id:
+                            raise ConnectionError('Mismatched Selenium response')
+                        if not reply['ok']:
+                            raise BrowserCommandError(f"{command}: {reply['error']}")
+                        return reply['value']
+                    if not worker.is_alive():
+                        break
+                raise ConnectionError(f'{command}: Selenium worker stopped')
+            except (OSError, EOFError):
+                self.stop_chromium()
+                raise
+            finally:
+                with self._lifecycle:
+                    if self.selenium_worker is None:
+                        self._close_worker_channel()
 
     def owned_browser(self):
-        return self._owned_process(0)
+        return owned_process(self._browser_identity, 0)
 
     def stop_chromium(self, expected=None):
         with self._lifecycle:
@@ -270,7 +249,7 @@ class DriverInterface(MacroRecorderDriver):
                     worker.join(timeout=5)
                     if worker.is_alive():
                         raise RuntimeError('Selenium worker did not stop')
-            for remaining in (proc, self._owned_process(2)):
+            for remaining in (self.owned_browser(), owned_process(self._browser_identity, 2)):
                 if not remaining or not remaining.is_running():
                     continue
                 try:
@@ -289,6 +268,8 @@ class DriverInterface(MacroRecorderDriver):
             finally:
                 self._requests.release()
 
+
+class BrowserSession(SeleniumSession):
     def ajax_requests(self,
                       content_type_filter='application/json',
                       url_pattern=None,
@@ -297,7 +278,7 @@ class DriverInterface(MacroRecorderDriver):
                       pretty_print=False,
                       limit=None):
         ajax = []
-        for req in self.selenium.requests:
+        for req in self.browser().requests:
             if not req.response:
                 continue
 
@@ -330,6 +311,8 @@ class DriverInterface(MacroRecorderDriver):
 
     def close_selenium(self):
         """Gracefully resets Selenium by opening a fresh tab and closing all others."""
+        if self.selenium is None:
+            return
         try:
             # Step 1: Open a new tab and switch to it
             self.selenium.switch_to.new_window('tab')
@@ -356,24 +339,11 @@ class DriverInterface(MacroRecorderDriver):
             except Exception as e:
                 log.exception(f"close_browser: during close(): {e}")
 
+class DriverInterface(BrowserClient, MacroRecorderDriver):
     def stop(self):
-        # from main thread
         if self.selenium_worker:
             self.stop_chromium()
-
-        # from selenium worker thread/process
-        if self.selenium:
-            try:
-                # Close the browser and terminate the WebDriver session
-                self.close_selenium()
-                self.selenium.quit()
-            except Exception as e:
-                log.exception(f"Error closing driver: {e}")
-            self.selenium = None
-
-        elif not self._in_worker:
-            # from main thread
-            super().stop()
+        return super().stop()
 
 
     @staticmethod

@@ -1,38 +1,57 @@
-import threading
-from . import player
-import time
+"""Private command dispatcher; all handlers run serially against one session."""
+import os
 
-class SeleniumWorker(threading.Thread):
-    def __init__(self, driver_options=None):
-        super().__init__()
-        self.driver_options = driver_options
-        self.driver = None
-        self._stop_event = threading.Event()
-        self.result = None
-        self._lock = threading.Lock()
+from .. import settings
+from ..utils.log import logger
+from . import BrowserSession
+from .collector import collect_bonus_links
 
-    def run(self):
+log = logger(__name__)
+
+
+def open_game(session, stop, page_timeout=30):
+    browser = session.browser()
+    browser.set_page_load_timeout(page_timeout)
+    browser.get(settings.APP_GAME_URL)
+
+
+def page_info(session, stop):
+    browser = session.browser()
+    return {'pid': browser.browser_pid, 'url': browser.current_url,
+            'ready': browser.execute_script('return document.readyState')}
+
+
+def fetch_stats(session, stop, **args):
+    from ..game.stats import fetch_stats_with_retries
+    return fetch_stats_with_retries(session, stop, **args)
+
+
+COMMANDS = {'open_game': open_game, 'page_info': page_info, 'fetch_stats': fetch_stats,
+            'collect_bonus_links': collect_bonus_links}
+
+
+def run_worker(channel, stop, identity, ingest_ep):
+    if ingest_ep:
+        os.environ['HM_BUS_INGEST_ENDPOINT'] = ingest_ep
+    session = BrowserSession(identity)
+    try:
+        while not stop.is_set():
+            if not channel.poll(.2):
+                continue
+            request = channel.recv()
+            reply = {'id': request['id']}
+            try:
+                handler = COMMANDS[request['command']]
+                value = handler(session, stop, **request['args'])
+                reply.update(ok=True, value=value)
+            except Exception as exc:
+                log.exception('Browser command failed: %s', request['command'])
+                reply.update(ok=False, error=f'{type(exc).__name__}: {exc}')
+            channel.send(reply)
+    except (BrokenPipeError, EOFError):
+        pass  # The parent disconnected.
+    finally:
         try:
-            self.driver = webdriver.Chrome(options=self.driver_options)
-            self.driver.get("https://example.com")
-
-            # Simulate doing some work and getting a result
-            title = self.driver.title
-
-            with self._lock:
-                self.result = title
-
-            while not self._stop_event.is_set():
-                time.sleep(1)
-
+            session.quit()
         finally:
-            if self.driver:
-                self.driver.quit()
-            print("[SeleniumWorker] Driver quit and thread exiting.")
-
-    def stop(self):
-        self._stop_event.set()
-
-    def get_result(self):
-        with self._lock:
-            return self.result
+            channel.close()

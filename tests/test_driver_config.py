@@ -9,7 +9,7 @@ from seleniumwire import backend as wire_backend
 from undetected_chromedriver import ChromeOptions
 
 with patch.dict(os.environ, {'HM_DISABLE_REDIS_LOGGING': '1'}):
-    from hm.driver import DriverInterface, ManagedUndetectedChrome, UndetectedChrome
+    from hm.driver import BrowserSession, ManagedUndetectedChrome, UndetectedChrome
     from hm.driver.chromedriver import detect_browser_major, resolve_browser_version, resolve_driver_settings
 
 
@@ -38,7 +38,7 @@ class DriverConfigurationTestCase(unittest.TestCase):
              patch('undetected_chromedriver.Patcher') as patcher, \
              patch('hm.driver.ManagedUndetectedChrome', return_value=driver) as driver_class:
             patcher.data_path = ''
-            result = DriverInterface.get_selenium(conf)
+            result = BrowserSession.get_selenium(conf)
 
         self.assertIs(result, driver)
         driver.maximize_window.assert_called_once_with()
@@ -75,7 +75,7 @@ class DriverConfigurationTestCase(unittest.TestCase):
              patch('undetected_chromedriver.Patcher') as patcher, \
              patch('hm.driver.ManagedUndetectedChrome', return_value=driver) as driver_class:
             patcher.data_path = ''
-            DriverInterface.get_selenium(conf)
+            BrowserSession.get_selenium(conf)
 
         self.assertEqual(driver_class.call_args.kwargs['version_main'], 135)
         self.assertEqual(patcher.data_path, conf['driver_cache_dir'])
@@ -98,7 +98,7 @@ class DriverConfigurationTestCase(unittest.TestCase):
                  patch('undetected_chromedriver.Patcher') as patcher, \
                  patch('hm.driver.ManagedUndetectedChrome', return_value=driver) as driver_class:
                 patcher.data_path = ''
-                DriverInterface.get_selenium(conf)
+                BrowserSession.get_selenium(conf)
 
         self.assertEqual(driver_class.call_args.kwargs['driver_executable_path'], str(driver_path))
         detect.assert_called_once()

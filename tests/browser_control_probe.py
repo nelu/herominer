@@ -162,16 +162,6 @@ def _command(client, action, driver='chromium'):
     ) or {}
 
 
-def _page(_queue, _stop, _timeout):
-    from hm.driver import player
-    browser = player.browser()
-    return {
-        'pid': browser.browser_pid,
-        'url': browser.current_url,
-        'ready': browser.execute_script('return document.readyState'),
-    }
-
-
 def managed():
     from hm import settings
     from hm.driver import player
@@ -204,9 +194,7 @@ def managed():
             f'Browser did not use the integration profile: {process.cmdline()}'
         )
 
-        response = player.do_request(_page, 30)
-        assert response and 'data' in response, f'Page probe failed: {response}'
-        page = response['data']
+        page = player.request('page_info', timeout=30)
         assert page['pid'] == process.pid, 'Page PID does not match the owned browser'
         assert page['url'].startswith(('http://', 'https://')), page['url']
         assert page['ready'] == 'complete', page

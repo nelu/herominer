@@ -31,6 +31,7 @@ APP_DIR = os.environ.get('HM_DIR', BASE_DIR)
 
 
 APP_GAME_URL = os.environ.get('HM_GAME_URL', "https://apps.facebook.com/mobaheroes/")
+BONUS_PAGE_URL = os.environ.get('HM_BONUS_PAGE_URL', 'https://www.facebook.com/herowarsdominion')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True

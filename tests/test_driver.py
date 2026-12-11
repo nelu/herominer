@@ -7,7 +7,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
-from hm.driver import player
+from hm.driver import BrowserSession, player
 from hm.driver.config import write_coords
 from hm.settings import APP_GAME_URL
 from hm.utils.service import wait
@@ -27,6 +27,9 @@ class PlaintextHandler(BaseHTTPRequestHandler):
 
 
 class MyTestCase(unittest.TestCase):
+    def setUp(self):
+        self.session = BrowserSession()
+        self.addCleanup(self.session.quit)
 
     def test_click(self):
         r = player.click("333x444")
@@ -42,7 +45,7 @@ class MyTestCase(unittest.TestCase):
         self.assertIsNotNone(r)
 
     def test_selenium(self):
-        browser = player.browser()
+        browser = self.session.browser()
         #browser.switch_to.new_window('window')
 
         #browser.reconnect()
@@ -55,7 +58,7 @@ class MyTestCase(unittest.TestCase):
         self.assertRegex(window_title, "Hero Wars")
 
     def test_https_traffic_is_decrypted(self):
-        browser = player.browser()
+        browser = self.session.browser()
         browser.get("https://example.com/")
 
         request = browser.wait_for_request(r"https://example\.com/", timeout=20)
@@ -72,7 +75,7 @@ class MyTestCase(unittest.TestCase):
         url = f"http://127.0.0.1:{server.server_port}/interception-test"
 
         try:
-            browser = player.browser()
+            browser = self.session.browser()
             browser.get(url)
             request = browser.wait_for_request(re.escape(url), timeout=20)
 
@@ -86,7 +89,7 @@ class MyTestCase(unittest.TestCase):
     def test_persistent_instance(self):
         for _ in range(100000):
             self.test_selenium()
-            player.close_selenium()
+            self.session.close_selenium()
             wait(3)
 
     def tearDown(self):

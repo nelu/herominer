@@ -8,13 +8,6 @@ from . import player
 from .. import settings
 
 
-def open_game_url(_queue, _stop, timeout):
-    browser = player.browser()
-    browser.set_page_load_timeout(timeout)
-    browser.get(settings.APP_GAME_URL)
-    return True
-
-
 def detected(executable):
     """An executable match proves presence, not ownership."""
     path = os.path.normcase(os.path.abspath(executable))
@@ -83,8 +76,7 @@ class DriverControl:
                 else:
                     player.kill_recorder(expected)
             elif action == 'start':
-                if not player.do_request(open_game_url, 30):
-                    raise RuntimeError('Chromium could not open the game')
+                player.request('open_game', timeout=150)
             else:
                 from .. import game
                 player.stop_chromium(expected=expected)
