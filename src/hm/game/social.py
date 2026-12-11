@@ -3,12 +3,51 @@ import os
 from uuid import uuid4
 from urllib.parse import urlparse
 from .. import settings
-from ..driver import player as driver
+from ..driver import player as driver, JSONConfig
 from ..utils import session
 from . import close_game
 from ..utils.log import logger
 
 log = logger(__name__)
+
+DEFAULT_NAVIGATION_TIMEOUT_MS = 30000
+DEFAULT_SCROLL_DEADLINE_MS = 120000
+LEGACY_LINK_SELECTOR = "div:contains('link') a:contains('bit.ly')"
+
+
+def _migrate_collector(conf):
+    collector = conf.setdefault('collector', {})
+    changed = False
+
+    hosts = collector.get('link_hosts')
+    if not isinstance(hosts, list) or not hosts:
+        hosts = [hosts] if hosts else ['bit.ly', 'herowars.me']
+        collector['link_hosts'] = hosts
+        changed = True
+    if 'herowars.me' not in hosts:
+        hosts.append('herowars.me')
+        changed = True
+
+    if collector.get('link_selector') == LEGACY_LINK_SELECTOR:
+        collector['link_selector'] = 'a[href]'
+        changed = True
+
+    return changed
+
+
+def config():
+    conf = JSONConfig('social.json')
+    if _migrate_collector(conf):
+        conf.save()
+    return conf
+
+
+def _collector_timeout(collector_conf):
+    collector_conf = collector_conf or {}
+    navigation_ms = collector_conf.get('navigation_timeout_ms', DEFAULT_NAVIGATION_TIMEOUT_MS)
+    scroll = collector_conf.get('scroll') or {}
+    deadline_ms = scroll.get('deadline_ms', DEFAULT_SCROLL_DEADLINE_MS)
+    return int(navigation_ms / 1000 + deadline_ms / 1000 + 30)
 
 
 def is_valid_url(url):
@@ -97,9 +136,14 @@ def remove_file(name):
 
 def check_bonus_links():
     log.info("check_bonus_links: Social pages for bonus links")
+    conf = config()
+    collector_conf = conf.get('collector') or {}
+    page_url = conf.get('page_url')
+    page_url or log.warning("check_bonus_links: missing social.json page_url; using the active tab")
     close_game()
     try:
-        links = driver.request('collect_bonus_links', timeout=150, url=settings.BONUS_PAGE_URL)
+        links = driver.request('collect_bonus_links', timeout=_collector_timeout(collector_conf),
+                               url=page_url, config=collector_conf)
         if links:
             # Preserve the pending-file handoff to open_latest_links/chat.
             session.persist(f'latest-links-{uuid4().hex}.txt', '\n'.join(links), settings.APP_SOCIAL_DIR)

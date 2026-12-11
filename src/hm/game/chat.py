@@ -31,8 +31,12 @@ def announce_bonus_links():
     if links:
         links = isinstance(links, list) and links or [links]
         log.info(f"announce_bonus_links: new links - {links}")
-        templates = config().get('templates', {})
-        message = Template(templates['announce_chat_msg']).render(links=links)
+        templates = social.config().get('templates', {})
+        template = templates.get('announce_chat_msg')
+        if not template:
+            log.warning("announce_bonus_links: missing social.json announce_chat_msg template")
+            return
+        message = Template(template).render(links=links)
 
         send_chat_msg(message)
 

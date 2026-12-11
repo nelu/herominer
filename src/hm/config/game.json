@@ -14,9 +14,6 @@
       "tags": ["if:game.events.has_low_interval_special_events"],
       "function": "game.lobby.events.check_special_events",
       "interval": "20 minutes"
-    },
-    "game.social.check_bonus_links": {
-      "interval": "3 hours"
     }
   }
 }

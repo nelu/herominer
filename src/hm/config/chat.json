@@ -1,12 +1,5 @@
 {
-  "templates": {
-      "announce_chat_msg": "Bonus links posted: {{ links | join(\" \") }} -- HeroMiner"
-  },
   "tasks": {
-    "game.chat.announce_bonus_links": {
-      "tags": ["chat", "social"],
-      "interval": "1 hour"
-    },
     "game.check_complete-send_chat_image": {
       "tags": ["chat"],
       "interval": "1 hour",

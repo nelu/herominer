@@ -1,0 +1,41 @@
+{
+    "page_url": "https://www.facebook.com/herowarsdominion",
+    "collector": {
+        "navigation_timeout_ms": 30000,
+        "post_selector": "div[data-ad-preview*='message']",
+        "link_selector": "a[href]",
+        "link_hosts": [
+            "bit.ly",
+            "herowars.me"
+        ],
+        "link_protocols": [
+            "http:",
+            "https:"
+        ],
+        "cookie_prefix": "vbl_",
+        "cookie_days": 7,
+        "scroll": {
+            "step_ratio": 0.85,
+            "settle_ms": 1200,
+            "idle_rounds": 3,
+            "max_steps": 20,
+            "max_distance_px": 30000,
+            "deadline_ms": 120000
+        }
+    },
+    "templates": {
+        "announce_chat_msg": "Bonus links posted: {{ links | join(\" \") }} -- HeroMiner"
+    },
+    "tasks": {
+        "game.social.check_bonus_links": {
+            "interval": "3 hours"
+        },
+        "game.chat.announce_bonus_links": {
+            "tags": [
+                "chat",
+                "social"
+            ],
+            "interval": "1 hour"
+        }
+    }
+}
