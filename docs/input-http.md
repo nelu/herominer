@@ -24,7 +24,7 @@ Every operation below is a GET with `run` and `call`; `call` is 1–48 ASCII let
 | `day`, `stats` | Optional `set` and 1–16 consecutive pairs: `k1=tower-level&v1=01` etc. Replace `v1` with `s1=1` to supply its value from slot 1. Duplicate keys and missing partners are rejected. |
 | `file` | Same indexed pairs with approved cache filenames as keys. Writes regular text even for `captured_image.png`, as in the legacy implementation. |
 
-`set` defaults to `status`; allowed hashes are `status`, `hero`, `player`, and `menu` (dated for `day`, `incr`, and `complete`). Field names use 1–80 ASCII letters, digits, hyphens or underscores. Numeric conversion accepts up to 18 decimal digits. File destinations are `adventure_lvl_position.txt`, `event-great-storm-position.txt`, `soulstone-hero-ban.txt`, `captured_image.png`, `onefile.txt`, and `twofile.txt`. `daily`, `menu` and `file_b64` are not API operations; see the [inventory rationale](input-callbacks.md). Validate the deployed pack before extending these lists.
+`set` defaults to `status`; allowed hashes are `status`, `hero`, `player`, and `menu` (dated for `day`, `incr`, and `complete`). Field names use 1–80 ASCII letters, digits, hyphens or underscores. Numeric conversion accepts up to 18 decimal digits. File destinations are `adventure_lvl_position.txt`, `event-great-storm-position.txt`, `soulstone-hero-ban.txt`, `captured_image.png`, `onefile.txt`, and `twofile.txt`. `daily`, `menu` and `file_b64` are not API operations. Validate the deployed pack before extending these lists.
 
 ### Text slots
 
@@ -44,7 +44,7 @@ Responses are uncached XML. Example: `<callback><ok>0</ok><error>expired_run</er
 
 Recordings are not part of the application release; each machine keeps its pack under `HM_DATA_DIR/<HM_RESOLUTION>` and applies its own overrides. Convert that pack in place after stopping playback:
 
-1. Fingerprint the effective pack and compare it with the pre-migration baseline: `python scripts/inventory-input.py "<deployed-actions-dir>" --write <new-dir>`, then diff the new directory against `docs/macro-inventory/v1`. Resolve the `daily` call shapes and every `cli.path` / `cli.exe result …` site before editing.
+1. Inspect the effective pack in Macro Recorder for legacy `result …` callbacks, `cli.path`, and direct `cli.exe`, `input.exe`, or `hm-input` calls. Confirm the intended operation and arguments for each callback; review legacy `result daily` calls before mapping them to `day`.
 2. Convert the shared helpers (`return.mrf`, `output.mrf`, `set_complete.mrf`, `config.mrf`) and any direct executable calls. Each top-level playback claims `/session` once, passes the token and slot directory to nested recordings, and sends exactly one terminal `/action` as its last callback. Replace forwarded command strings with named operations and use slots for arbitrary text.
 3. Run a representative task cycle on the machine. Acceptance requires that `action=0` unblocks the driver with integer `0`, text and file outputs match, a late or duplicate callback cannot complete another playback, and no recording launches `input.exe` or `hm-input`. The HTTP API is always on, so no flag needs to be set.
 
