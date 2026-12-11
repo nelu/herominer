@@ -18,7 +18,10 @@ config/*.crt
 config/*.key
 config/*.pem
 config/*.pfx
+/data/certs/
 config/sfx_builder.conf
+/config/*.json
+/config/heroes-grow-list
 data/drivers/
 data/*.7z
 data/*.rar

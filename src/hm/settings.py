@@ -3,19 +3,25 @@ from dotenv import load_dotenv
 import sys
 from pathlib import Path
 
-IS_COMPILED = getattr(sys, 'frozen', False) or '__compiled__' in globals()
+_COMPILED = globals().get('__compiled__')
+IS_COMPILED = _COMPILED is not None or getattr(sys, 'frozen', False)
 PACKAGE_DIR = Path(__file__).resolve().parent
-PACKAGE_CONFIG_DIR = PACKAGE_DIR / 'config'
+SOURCE_ROOT = PACKAGE_DIR.parent.parent
+IS_SOURCE = (not IS_COMPILED and PACKAGE_DIR.parent.name == 'src'
+             and (SOURCE_ROOT / 'pyproject.toml').is_file())
+DEFAULT_CONFIG_DIR = (SOURCE_ROOT / 'config' / 'default' if IS_SOURCE
+                      else PACKAGE_DIR / '_defaults')
 
 
 def get_app_dir():
-    """Return the runtime root for source and compiled execution."""
+    """Return the runtime root for writable files."""
+    if _COMPILED is not None:
+        return Path(_COMPILED.containing_dir).resolve()
     if IS_COMPILED:
         return Path(sys.executable).resolve().parent
 
-    source_root = PACKAGE_DIR.parents[1]
-    if (source_root / 'pyproject.toml').is_file():
-        return source_root
+    if IS_SOURCE:
+        return SOURCE_ROOT
     local_app_data = Path(os.environ.get('LOCALAPPDATA', Path.home()))
     return local_app_data / 'HeroMiner'
 
@@ -52,14 +58,7 @@ APP_LOG_FILE = os.environ.get('HM_LOG_FILE')
 APP_LOG_VERBOSITY = os.environ.get('HM_VERBOSITY', 1)
 APP_SOCIAL_DIR = os.path.join(APP_SHARE_DIR, "social")
 APP_ACTIONS_DIR = os.path.join(APP_DATA_DIR, RESOLUTION)
-#APP_ACTIONS_CONFIG_DIR = os.path.join(APP_DATA_DIR, 'config')
-if IS_COMPILED:
-    DEFAULT_CONFIG_DIR = BASE_DIR / 'config'
-elif (BASE_DIR / 'pyproject.toml').is_file():
-    DEFAULT_CONFIG_DIR = PACKAGE_CONFIG_DIR
-else:
-    DEFAULT_CONFIG_DIR = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'HeroMiner' / 'config'
-APP_ACTIONS_CONFIG_DIR = os.environ.get('HM_CONFIG_DIR', str(DEFAULT_CONFIG_DIR))
+APP_ACTIONS_CONFIG_DIR = os.environ.get('HM_CONFIG_DIR', str(BASE_DIR / 'config'))
 ACTION_DRIVER_LOCATION = os.path.normpath(os.environ.get('HM_DRIVER_PATH',
                                         "C:\\Program Files (x86)\\MacroRecorder\\MacroRecorder.exe")
                                           )

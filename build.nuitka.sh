@@ -15,7 +15,7 @@ winpath() {
 
 APP_DIR="${APP_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}"
 RELEASE_DIR="${RELEASE_DIR:-$APP_DIR/release}"
-CERT_DIR="${CERT_DIR:-$APP_DIR/config}"
+CERT_DIR="${CERT_DIR:-$APP_DIR/data/certs}"
 
 APP_DIR_WIN=$(winpath "$APP_DIR")
 RELEASE_DIR_WIN=$(winpath "$RELEASE_DIR")
@@ -29,7 +29,7 @@ fi
 
 mkdir -p -- "$RELEASE_DIR"
 
-if [[ ! -f "$CERT_DIR/ca.crt" || ! -f "$CERT_DIR/ca.key" || ! -f "$CERT_DIR/myapp.pfx" ]]; then
+if [[ ! -f "$CERT_DIR/myapp.pfx" ]]; then
   CERT_DIR="$CERT_DIR" CERT_PASS="$CERT_PASS" bash "$APP_DIR/scripts/generate-cert.sh"
 fi
 

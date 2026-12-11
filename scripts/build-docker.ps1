@@ -418,19 +418,16 @@ try {
         return
     }
 
-    $configDir = Join-Path $repoRoot 'config'
-    if (-not (Test-Path -LiteralPath $configDir)) {
-        [void][IO.Directory]::CreateDirectory($configDir)
-    }
-    $certFiles = @('myapp.pfx', 'ca.crt', 'ca.key')
-    $missingCert = @($certFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $configDir $_)) })
-    if ($missingCert.Count -gt 0) {
-        Write-Host "Generating the self-signed certificate into $configDir..."
+    $env:CERT_PASS = $CertPass
+    $certDir = Join-Path $repoRoot 'data\certs'
+    if (-not (Test-Path -LiteralPath (Join-Path $certDir 'myapp.pfx') -PathType Leaf)) {
+        [void][IO.Directory]::CreateDirectory($certDir)
+        Write-Host "Generating the self-signed certificate into $certDir..."
         Invoke-TransientContainer -CreateArguments @(
-            '--env', "CERT_PASS=$CertPass",
+            '--env', 'CERT_PASS',
             '--env', 'CERT_DIR=C:/cert',
             '--mount', "type=bind,source=$repoRoot,target=C:\app,readonly",
-            '--mount', "type=bind,source=$configDir,target=C:\cert",
+            '--mount', "type=bind,source=$certDir,target=C:\cert",
             $ToolingImage,
             'bash ./scripts/generate-cert.sh'
         )
@@ -445,7 +442,6 @@ try {
     }
 
     $env:APP_VERSION = $AppVersion
-    $env:CERT_PASS = $CertPass
     $containerName = "herominer-build-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
     $buildCommand = if ($RunTests) { 'bash ./build.nuitka.sh --tests' } else { 'bash ./build.nuitka.sh' }
 

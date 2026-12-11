@@ -28,7 +28,7 @@ class JSONConfig(dict):
     def __init__(self, file_name):
         super().__init__()
         self.file_path = os.path.join(settings.APP_ACTIONS_CONFIG_DIR, file_name)
-        self.default_file_path = os.path.join(settings.PACKAGE_CONFIG_DIR, file_name)
+        self.default_file_path = os.path.join(settings.DEFAULT_CONFIG_DIR, file_name)
         self.store = session.status("config_data")
         self.store_key = os.path.basename(file_name)
         self._load_config()
@@ -59,12 +59,12 @@ class JSONConfig(dict):
                 with open(source_path, "r", encoding="utf-8") as file:
                     if source_path.endswith(".json"):
                         self.update(json.load(file))  # Load JSON data
-                        try:
-                            self.store.set(self.store_key, self)
-                        except (store.StoreError, OSError, ValueError):
-                            pass
                     else:
                         self._load_text_file(file)  # Load non-JSON format
+                try:
+                    self.store.set(self.store_key, self)
+                except (store.StoreError, OSError, ValueError):
+                    pass
                 with _CONFIG_CACHE_LOCK:
                     _CONFIG_CACHE[ckey] = copy.deepcopy(dict(self))
             except json.JSONDecodeError:
@@ -75,7 +75,7 @@ class JSONConfig(dict):
 
     def _load_text_file(self, file):
         """Load configuration from a non-JSON file (store as raw text)."""
-        self["content"] = file.read()  # Store entire content as a string
+        self.update(content=file.read())  # Skip autosave while loading
 
     def save(self, write_file=True):
         """Save the current config state to memory cache, file, and SQLite."""

@@ -1,8 +1,17 @@
 # Define parameters
 param(
-    [string]$certPfxPath = "myapp.pfx",
-    [string]$pfxPassword = "MyStrongPassword"
+    [string]$certPfxPath,
+    [string]$pfxPassword
 )
+
+if (-not $certPfxPath) {
+    $certDir = if ($env:CERT_DIR) { $env:CERT_DIR } else { Join-Path (Split-Path -Parent $PSScriptRoot) 'data\certs' }
+    $certPfxPath = Join-Path $certDir 'myapp.pfx'
+}
+if (-not $pfxPassword) {
+    $pfxPassword = if ($env:CERT_PASS) { $env:CERT_PASS } else { 'MyStrongPassword' }
+}
+$certPfxPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($certPfxPath)
 
 # Ensure the script runs as Administrator (UAC Prompt)
 $scriptPath = $MyInvocation.MyCommand.Definition
@@ -16,7 +25,7 @@ If (-Not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdent
 
 
 # Check if certificate file exists
-if ([string]::IsNullOrEmpty($certPfxPath) -or !(Test-Path $certPfxPath)) {
+if (-not (Test-Path -LiteralPath $certPfxPath -PathType Leaf)) {
     Write-Host "Error: Certificate file not found at $certPfxPath" -ForegroundColor Red
     exit 1
 }

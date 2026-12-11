@@ -41,9 +41,29 @@ editing source files does not rebuild any image layer.
 4. Artifacts are copied to a staging directory, validated (version, Authenticode
    signature, `--help` smoke test), and only then atomically replace `release/`.
 
-The source is read-only, so the self-signed certificate must exist on the host.
-`build-docker.ps1` generates it in a disposable container when `config/myapp.pfx`
-is missing.
+The self-signed signing bundle lives in the Git-ignored `data/certs/` directory.
+Builds reuse `data/certs/myapp.pfx`, even if the other bundle files are absent.
+When no bundle exists, `build-docker.ps1` generates it through a writable mount
+in a disposable container. The build container reads it through the read-only
+source mount. If other bundle files exist without the PFX, generation stops
+instead of replacing the signing identity.
+
+For existing checkouts, copy `myapp.pfx`, `ca.key`, `ca.crt`, and `cert.pem` from
+`config/` to `data/certs/` before the first build to retain the same signing
+identity. Set `CERT_DIR` to use a different location for native builds or the
+standalone certificate scripts.
+
+## Configuration defaults
+
+The shipped action defaults live in `config/default/`, including the JSON files
+and `heroes-grow-list`. Python wheels and Nuitka builds bundle these files under
+`hm/_defaults/`.
+
+Writable configuration goes in `config/` at the project root for source runs,
+beside the executable for Nuitka builds, or under `%LOCALAPPDATA%/HeroMiner/`
+for Python installs. Set `HM_CONFIG_DIR` to use a different writable directory.
+The loader checks its in-memory cache and SQLite before looking for a writable
+config file and then falling back to the shipped default.
 
 ## Local build
 

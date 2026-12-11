@@ -10,7 +10,13 @@ $ErrorActionPreference = "Stop"
 
 if (-not $certPfxPath)
 {
-    $certPfxPath = ".\config\myapp.pfx"
+    $certDir = if ($env:CERT_DIR) { $env:CERT_DIR } else { Join-Path (Split-Path -Parent $PSScriptRoot) 'data\certs' }
+    $certPfxPath = Join-Path $certDir 'myapp.pfx'
+}
+$certPfxPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($certPfxPath)
+if (-not $pfxPassword)
+{
+    $pfxPassword = $env:CERT_PASS
 }
 if (-not $pfxPassword)
 {
@@ -22,20 +28,33 @@ if (-not $exeToSign)
 }
 
 # Step 1: Check if certificate exists, and generate if missing
-if (-not (Test-Path $certPfxPath))
+if (-not (Test-Path -LiteralPath $certPfxPath -PathType Leaf))
 {
     Write-Host "No certificate found at $certPfxPath. Running generate-cert.sh..."
 
-    $bashScript = "./scripts/generate-cert.sh"
-    if (-not (Test-Path $bashScript))
+    $bashScript = Join-Path $PSScriptRoot 'generate-cert.sh'
+    if (-not (Test-Path -LiteralPath $bashScript -PathType Leaf))
     {
         Write-Error "Cannot find $bashScript. Please ensure it exists and try again."
         exit 1
     }
 
-    & bash $bashScript
+    $previousCertDir = $env:CERT_DIR
+    $previousCertPass = $env:CERT_PASS
+    try
+    {
+        $env:CERT_DIR = (Split-Path -Parent $certPfxPath).Replace('\', '/')
+        $env:CERT_PASS = $pfxPassword
+        & bash ($bashScript.Replace('\', '/')) (Split-Path -Leaf $certPfxPath)
+        $generationExitCode = $LASTEXITCODE
+    }
+    finally
+    {
+        $env:CERT_DIR = $previousCertDir
+        $env:CERT_PASS = $previousCertPass
+    }
 
-    if (-not (Test-Path $certPfxPath))
+    if ($generationExitCode -ne 0 -or -not (Test-Path -LiteralPath $certPfxPath -PathType Leaf))
     {
         Write-Error "Certificate generation failed or file not found after script run."
         exit 1
@@ -77,8 +96,7 @@ if (-not (Test-Path $exeToSign))
 }
 
 Write-Host "Signing: $exeToSign"
-$resolvedCertPath = (Resolve-Path $certPfxPath).Path
-$cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($resolvedCertPath, $pfxPassword, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
+$cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($certPfxPath, $pfxPassword, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
 if (-not $cert)
 {
     Write-Error "Failed to load certificate from $certPfxPath"

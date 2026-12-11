@@ -99,7 +99,7 @@ def nuitka_options(mode, *, output):
         f"--{mode}",
         "--msvc=latest",
         # "--include-data-files=config/app.env.sample=.env",
-        "--include-data-dir=src/hm/config=config",
+        "--include-data-dir=config/default=hm/_defaults",
         "--include-data-dir=src/hm/web/static=hm/web/static",
         "--include-data-dir=src/hm/web/templates=hm/web/templates",
         "--noinclude-pytest-mode=nofollow",

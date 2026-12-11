@@ -7,11 +7,38 @@ To collect bonus links from the active tab:
 ```python
 from hm.driver import player
 
-links = player.request('collect_bonus_links', timeout=150)
+links = player.request('collect_bonus_links', timeout=180)
 ```
 
-Pass `url=feed_url` to navigate and collect in one operation. The scheduled social task uses `HM_BONUS_PAGE_URL`, which defaults to `https://www.facebook.com/herowarsdominion`.
+Pass `url=feed_url` to navigate and collect in one operation. The scheduled social task reads `page_url` from `social.json`, which defaults to `https://www.facebook.com/herowarsdominion`.
 
-The worker reads jQuery and `collect-bonus-links.js` from packaged assets, then executes them together. It returns new links directly without a download, alert, or running app web server. The scheduled task hands these results to the existing pending-links workflow. `collect-bonus-links.js` is the canonical collector; the legacy `fbcollect.js` and web-served loader scripts were removed.
+The worker reads jQuery and `collect-bonus-links.js` from packaged assets, then executes them together. `social.json` supplies the post/link selectors, allowed link hosts, cookie prefix/age, and the scroll budget. Bonus links are read from each matching anchor's `href`; `bit.ly` and `herowars.me` hosts are accepted. The collector waits for the page to load, harvests the DOM, scrolls the active feed target (window or scroll container such as `#scrollview`) to trigger lazy-loaded posts, and harvests again after each step. It stops on `max_steps`, `max_distance_px`, `idle_rounds` without new content, or the `deadline_ms` backstop. It returns new links directly without a download, alert, or running app web server. The scheduled task hands these results to the existing pending-links workflow.
 
-To test the worker and bundle in an isolated Chromium profile, set `HM_RUN_INTEGRATION_TESTS=1` and run `python -m unittest -v tests.test_bundled_collector`. This serves a local fixture feed, checks that the bundle leaves page globals alone, and exercises Stop during a blocked navigation.
+`collect-bonus-links.js` is the canonical collector; the legacy `fbcollect.js` and web-served loader scripts were removed. The social component keeps its chat task and announce template under `social.json`:
+
+```json
+{
+  "collector": {
+    "post_selector": "div[data-ad-preview*='message']",
+    "link_selector": "a[href]",
+    "link_hosts": ["bit.ly", "herowars.me"],
+    "cookie_prefix": "vbl_",
+    "cookie_days": 7,
+    "scroll": {
+      "step_ratio": 0.85,
+      "settle_ms": 1200,
+      "idle_rounds": 3,
+      "max_steps": 20,
+      "max_distance_px": 30000,
+      "deadline_ms": 120000
+    }
+  },
+  "templates": {"announce_chat_msg": "Bonus links posted: {{ links | join(\" \") }} -- HeroMiner"},
+  "tasks": {
+    "game.social.check_bonus_links": {"interval": "3 hours"},
+    "game.chat.announce_bonus_links": {"tags": ["chat", "social"], "interval": "1 hour"}
+  }
+}
+```
+
+To test the worker and bundle in an isolated Chromium profile, set `HM_RUN_INTEGRATION_TESTS=1` and run `python -m unittest -v tests.test_bundled_collector tests.test_social_config`. The collector test serves a local fixture feed, appends a post only after scrolling, checks that the bundle leaves page globals alone, and exercises Stop during a blocked navigation.

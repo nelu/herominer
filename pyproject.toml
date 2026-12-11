@@ -33,11 +33,8 @@ dependencies = [
 hm = "hm.cli:main"
 
 [tool.setuptools]
-package-dir = {"" = "src"}
-
-[tool.setuptools.packages.find]
-where = ["src"]
+package-dir = {"" = "src", "hm._defaults" = "config/default"}
 
 [tool.setuptools.package-data]
-hm = ["config/*"]
+"hm._defaults" = ["*.json", "heroes-grow-list"]
 "hm.web" = ["static/*", "static/css/*", "static/js/*", "templates/*"]
