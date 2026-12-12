@@ -174,6 +174,8 @@ class BrowserClient:
             self._stop_event.set()
 
     def _spawn_worker(self):
+        from ..utils.service import check_shutdown
+        check_shutdown()
         if self.owned_browser():
             raise RuntimeError('The previous browser is still running without its Selenium worker')
         self._close_worker_channel()
@@ -340,6 +342,49 @@ class BrowserSession(SeleniumSession):
                 log.exception(f"close_browser: during close(): {e}")
 
 class DriverInterface(BrowserClient, MacroRecorderDriver):
+    def stop_owned(self):
+        """Lifecycle cleanup: close only sessions/processes this daemon owns."""
+        self.stop_chromium()
+        recorders = self.owned_recorders()
+        if recorders:
+            self.kill_recorder(recorders)
+
+    def emergency_stop(self):
+        """Best-effort reap without the locks a wedged operation may hold.
+
+        Process objects retain their creation identity. Shared browser identity
+        is read without its multiprocessing lock only on this last-resort path;
+        a torn pid/time pair fails the ownership check rather than killing an
+        unrelated process. The lifecycle bounds this entire operation.
+        """
+        worker = self.selenium_worker
+        processes = []
+        if worker is not None and worker.pid:
+            try:
+                root = psutil.Process(worker.pid)
+                if root.ppid() == os.getpid():
+                    processes.extend(root.children(recursive=True))
+                    processes.append(root)
+            except psutil.NoSuchProcess:
+                pass
+        identity = self._browser_identity
+        if identity is not None:
+            raw = identity.get_obj()
+            for offset in (0, 2):
+                proc = owned_process(tuple(raw), offset)
+                if proc is not None:
+                    processes.append(proc)
+        for proc in reversed(processes):
+            try:
+                proc.kill()
+            except psutil.NoSuchProcess:
+                pass
+        for proc in tuple(self._recorders):
+            if proc.poll() is None:
+                proc.kill()
+        if worker is not None:
+            worker.join(timeout=0)
+
     def stop(self):
         if self.selenium_worker:
             self.stop_chromium()

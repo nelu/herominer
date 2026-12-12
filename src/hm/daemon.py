@@ -1,25 +1,18 @@
 """Core game mechanics and logic coordinated via ZeroMQ and asyncio."""
 import os
 import signal
+import threading
 
 from . import state
 from .utils.bus import bus, send_control
-from .utils.service import clear_shutdown, request_shutdown
+from .utils.service import clear_shutdown, SHUTDOWN_EVENT
 from .utils.session import status
-from .web.websocket_server import SocketIOWebServer
 from .utils.log import logger
 
 log = logger(__name__)
 
-_web_server = None
 _lifecycle = None
-
-
-def web_server():
-    global _web_server
-    if _web_server is None:
-        _web_server = SocketIOWebServer()
-    return _web_server
+_lifecycle_lock = threading.Lock()
 
 
 def _register_bus_rpcs():
@@ -29,7 +22,6 @@ def _register_bus_rpcs():
         return {"pid": os.getpid()}
 
     def rpc_shutdown(_args):
-        bus.mark_shutdown_requested()
         signal_shutdown("rpc")
         return {"stopping": True}
 
@@ -43,8 +35,10 @@ def _register_bus_rpcs():
 
 
 def _install_signal_handlers():
-    signal.signal(signal.SIGINT, signal_shutdown)
-    signal.signal(signal.SIGTERM, signal_shutdown)
+    previous = {}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        previous[sig] = signal.signal(sig, signal_shutdown)
+    return previous
 
 
 def start():
@@ -52,32 +46,38 @@ def start():
     from .config.opts import initialize
     from .lifecycle import Lifecycle
 
-    _install_signal_handlers()
-
-    initialize()
-    clear_shutdown()
-    _register_bus_rpcs()
-
-    lifecycle = Lifecycle(web_server=web_server())
-    _lifecycle = lifecycle
-    log.info("Hero Wars automation started.")
-    status().set("started_at")
+    with _lifecycle_lock:
+        if _lifecycle is not None:
+            raise RuntimeError("Daemon is already active")
+        lifecycle = Lifecycle(force_exit=os._exit, shutdown_event=SHUTDOWN_EVENT)
+        _lifecycle = lifecycle
+    previous = {}
     try:
+        previous = _install_signal_handlers()
+        initialize()
+        clear_shutdown()
+        _register_bus_rpcs()
+        lifecycle.start()
+        if lifecycle.state == "running":
+            log.info("Hero Wars automation started.")
+            status().set("started_at")
         return lifecycle.run()
+    except BaseException as exc:
+        lifecycle.fail("daemon", exc)
+        lifecycle.stop()
+        return False
     finally:
-        _lifecycle = None
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        with _lifecycle_lock:
+            if lifecycle.state == "stopped":
+                _lifecycle = None
 
 
 def stop_workers():
+    """Compatibility entry point; the lifecycle is the sole teardown owner."""
     if _lifecycle is not None:
-        _lifecycle.request_stop()
-        return
-
-    if _web_server is not None:
-        _web_server.stop()
-    from .driver import player as driver
-    driver.stop()
-    bus.stop()
+        signal_shutdown()
 
 
 def stop():
@@ -91,13 +91,11 @@ def stop():
 
 
 def signal_shutdown(*args):
-    log.info("signal_shutdown: {}".format(args))
-    request_shutdown()
+    # Signal callbacks must not acquire logging, driver or transport locks.
+    SHUTDOWN_EVENT.set()
+    state.STOP_SIGNALED = True
     if _lifecycle is not None:
         _lifecycle.request_stop()
-    else:
-        stop_workers()
-    state.STOP_SIGNALED = True
 
 
 if __name__ == "__main__":
@@ -108,4 +106,4 @@ if __name__ == "__main__":
         log.error(f"Error: {e}")
         raise
 
-    exit(int(r))
+    exit(0 if r else 1)

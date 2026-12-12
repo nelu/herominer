@@ -14,7 +14,7 @@ from blinker import signal
 from .utils import store
 from .utils.bus import bus
 from .utils.log import logger
-from .utils.service import GracefulExit
+from .utils.service import GracefulExit, SHUTDOWN_EVENT
 
 log = logger(__name__)
 
@@ -91,6 +91,8 @@ def _run_periodic(name: str):
 
 
 def register_periodic(name: str, validate: Callable[[datetime], bool], run: Callable[[], Any]) -> PeriodicRegistration:
+    if SHUTDOWN_EVENT.is_set():
+        raise GracefulExit("Scheduler is stopping")
     with _lock:
         reg = PeriodicRegistration(name=name, validate=validate, run=run)
         _periodic[name] = reg
@@ -103,16 +105,20 @@ def unregister_periodic(name: str) -> None:
         _periodic.pop(name, None)
 
 
-def enqueue_initial_due() -> None:
+def enqueue_initial_due(stop_event=None) -> None:
     now = time.time()
     with _lock:
         items = list(_periodic.items())
     for name, wrapper in items:
+        if stop_event is not None and stop_event.is_set():
+            break
         if store.reserve_due_task(name, now):
             wrapper()
 
 
 def submit_once(name: str, function: str | None, args: list[Any] | None = None) -> None:
+    if SHUTDOWN_EVENT.is_set():
+        raise GracefulExit("Scheduler is stopping")
     if function is not None and not isinstance(function, str):
         raise TypeError('A queued one-off task requires an importable function string')
     with _lock:
@@ -141,12 +147,14 @@ def pop_next_job():
     return None
 
 
-def check_due_periodic(now: datetime | None = None) -> int:
+def check_due_periodic(now: datetime | None = None, stop_event=None) -> int:
     now = now or datetime.now()
     enqueued = 0
     with _lock:
         items = list(_periodic.items())
     for name, reg in items:
+        if stop_event is not None and stop_event.is_set():
+            break
         try:
             if reg.validate(now):
                 with _lock:
@@ -163,8 +171,10 @@ def check_due_periodic(now: datetime | None = None) -> int:
 class AsyncTaskRunner:
     """Asyncio-driven scheduler and single-worker executor replacing Huey's SQLite consumer."""
 
-    def __init__(self, on_tick: Callable[[], None] | None = None) -> None:
-        self._stop_event = threading.Event()
+    def __init__(self, on_tick: Callable[[], None] | None = None,
+                 stop_event=None, ready_event=None) -> None:
+        self._stop_event = stop_event if stop_event is not None else threading.Event()
+        self._ready_event = ready_event
         self._on_tick = on_tick
         self._loop: asyncio.AbstractEventLoop | None = None
         self._worker_wake: asyncio.Event | None = None
@@ -211,6 +221,10 @@ class AsyncTaskRunner:
                 if pending:
                     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
                 loop.run_until_complete(loop.shutdown_asyncgens())
+                # Cancellation of to_thread only cancels its asyncio wrapper.
+                # Keep the service alive until the real job threads finish, so
+                # the lifecycle can distinguish a clean stop from a forced exit.
+                loop.run_until_complete(loop.shutdown_default_executor())
             except Exception:
                 pass
             loop.close()
@@ -229,6 +243,8 @@ class AsyncTaskRunner:
 
         worker_task = asyncio.create_task(self._worker_loop(), name="hm-job-worker")
         sched_task = asyncio.create_task(self._schedule_loop(), name="hm-job-scheduler")
+        if self._ready_event is not None:
+            self._ready_event.set()
         try:
             await self._async_stop.wait()
         finally:
@@ -240,7 +256,7 @@ class AsyncTaskRunner:
             await asyncio.gather(worker_task, sched_task, return_exceptions=True)
 
     async def _worker_loop(self) -> None:
-        while not self._async_stop.is_set():
+        while not self._stop_event.is_set():
             job = pop_next_job()
             if job is None:
                 self._worker_wake.clear()
@@ -257,11 +273,13 @@ class AsyncTaskRunner:
                 elif kind == "periodic":
                     _, name, reg = job
                     if reg is not None:
-                        _busy.set()
-                        try:
-                            await asyncio.to_thread(reg.run)
-                        finally:
-                            _busy.clear()
+                        def execute(reg=reg):
+                            _busy.set()
+                            try:
+                                return reg.run()
+                            finally:
+                                _busy.clear()
+                        await asyncio.to_thread(execute)
             except GracefulExit:
                 self.stop()
                 raise
@@ -269,7 +287,7 @@ class AsyncTaskRunner:
                 log.exception(f"AsyncTaskRunner worker error on {job[1]}: {exc}")
 
     async def _schedule_loop(self) -> None:
-        while not self._async_stop.is_set():
+        while not self._stop_event.is_set():
             if self._on_tick is not None:
                 try:
                     self._on_tick()
@@ -277,7 +295,7 @@ class AsyncTaskRunner:
                     self.stop()
                     raise
 
-            if check_due_periodic() or pending_count() > 0:
+            if check_due_periodic(stop_event=self._stop_event) or pending_count() > 0:
                 self._worker_wake.set()
 
             next_run = store.next_task_run()

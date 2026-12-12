@@ -6,8 +6,8 @@ from .. import jobs, settings
 from .helper import CONFIG_LOCK, get_configured_tasks, schedule_tasks, schedule_task
 from ..game import tasks, close_game, game_is_open
 from ..utils.bus import bus
-from ..utils.events import ingest_remote_event, register_event, run_handle_events
-from ..utils.service import check_shutdown
+from ..utils.events import ingest_remote_event, register_event, unregister_event, run_handle_events
+from ..utils.service import check_shutdown, GracefulExit
 from ..utils import store
 from ..utils.log import logger
 
@@ -107,42 +107,37 @@ def _tick():
         _stop_runner()
 
 
-def run_scheduled_tasks(stop_event=None):
+def run_scheduled_tasks(stop_event=None, ready_event=None):
     global _runner
     from .daily import run_all_tasks as DailyTasks
     from .hourly import run_all_tasks as HourlyTasks
 
-    bus.ensure_started()
+    if not bus.running:
+        raise RuntimeError("The lifecycle must start the bus before the scheduler")
+    if stop_event is not None and stop_event.is_set():
+        return
     bus.subscribe("event.", _on_bus_event)
     bus.subscribe("control.shutdown", _on_bus_shutdown)
     register_event("schedule_task", handle_schedule_task)
-
-    tasks.schedule_game_tasks()
-
-    schedule_tasks({
-        "hourly": {
-            "function": HourlyTasks,
-            "interval": "1 hour",
-        },
-        "daily": {
-            "function": DailyTasks,
-            "interval": "1 day",
-        }
-    })
-
-    with CONFIG_LOCK:
-        active = list(get_configured_tasks().keys())
-    store.prune_task_schedules(active)
-
-    jobs.enqueue_initial_due()
-    _runner = jobs.AsyncTaskRunner(on_tick=_tick)
-    if stop_event is not None and stop_event.is_set():
-        _runner.stop()
-    log.info("Asyncio multi-task scheduler started...")
-
     try:
+        tasks.schedule_game_tasks()
+        schedule_tasks({
+            "hourly": {"function": HourlyTasks, "interval": "1 hour"},
+            "daily": {"function": DailyTasks, "interval": "1 day"},
+        })
+        with CONFIG_LOCK:
+            active = list(get_configured_tasks().keys())
+        store.prune_task_schedules(active)
+        jobs.enqueue_initial_due(stop_event=stop_event)
+        _runner = jobs.AsyncTaskRunner(on_tick=_tick, stop_event=stop_event,
+                                       ready_event=ready_event)
+        log.info("Asyncio multi-task scheduler started...")
         _runner.run()
+    except GracefulExit:
+        if stop_event is None or not stop_event.is_set():
+            raise
     finally:
         bus.unsubscribe("event.", _on_bus_event)
         bus.unsubscribe("control.shutdown", _on_bus_shutdown)
+        unregister_event("schedule_task", handle_schedule_task)
         _runner = None

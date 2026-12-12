@@ -15,6 +15,7 @@ import threading
 import time
 from typing import Any, Awaitable, Callable
 import weakref
+from uuid import uuid4
 
 import zmq
 import zmq.asyncio
@@ -66,6 +67,10 @@ class MessageBus:
         # reply to be written before it stops the bus.
         self._shutdown_requested = threading.Event()
         self._shutdown_reply_sent = threading.Event()
+        self._shutdown_receipts: set[tuple[bytes, str]] = set()
+        self._shutdown_lock = threading.Lock()
+        self._startup_error = None
+        self.on_failure = None
 
         # async coroutines started on the bus loop
         self._background_tasks: set[asyncio.Task[Any]] = set()
@@ -115,8 +120,10 @@ class MessageBus:
             self._stop_requested = False
             self._bind_tcp = bind_tcp
             self._ready.clear()
+            self._startup_error = None
             self._shutdown_requested.clear()
             self._shutdown_reply_sent.clear()
+            self._shutdown_receipts.clear()
             self.context()
             self.async_context()
 
@@ -130,9 +137,13 @@ class MessageBus:
 
         if not self._ready.wait(timeout=5):
             raise BusError("Timed out waiting for ZeroMQ asyncio bus to start")
+        if self._startup_error is not None:
+            raise BusError(f"ZeroMQ bus startup failed: {self._startup_error}") from self._startup_error
         return self
 
     def ensure_started(self) -> "MessageBus":
+        if self._stop_requested:
+            raise BusError("Bus is stopping; only its owner may explicitly restart it")
         if not self._running:
             return self.start(bind_tcp=False, write_endpoint_file=False)
         return self
@@ -143,6 +154,11 @@ class MessageBus:
         self._loop = loop
         try:
             loop.run_until_complete(self._serve(bind_tcp, write_endpoint_file))
+        except BaseException as exc:
+            self._startup_error = exc
+            self._ready.set()
+            if self.on_failure:
+                self.on_failure("bus", exc)
         finally:
             try:
                 pending = asyncio.all_tasks(loop)
@@ -160,54 +176,46 @@ class MessageBus:
     async def _serve(self, bind_tcp: bool, write_endpoint_file: bool) -> None:
         actx = self.async_context()
         ingest = actx.socket(zmq.PULL)
-        ingest.setsockopt(zmq.LINGER, 0)
-        ingest.setsockopt(zmq.RCVHWM, 10000)
-        ingest.bind(INPROC_INGEST)
-
         pub = actx.socket(zmq.PUB)
-        pub.setsockopt(zmq.LINGER, 0)
-        pub.setsockopt(zmq.SNDHWM, 10000)
-        pub.bind(INPROC_PUB)
-
-        ctrl: zmq.asyncio.Socket | None = None
-        if bind_tcp:
-            host = settings.BUS_HOST
-            ingest_port = settings.BUS_LOG_PORT
-            pub_port = settings.BUS_PUB_PORT
-            ctrl_port = settings.BUS_CTRL_PORT
-
-            ingest.bind(f"tcp://{host}:{ingest_port}")
-            pub.bind(f"tcp://{host}:{pub_port}")
-
-            ctrl = actx.socket(zmq.ROUTER)
-            ctrl.setsockopt(zmq.LINGER, 0)
-            ctrl.bind(f"tcp://{host}:{ctrl_port}")
-
-            self._ingest_endpoint = self._extract_tcp_endpoint(ingest, host)
-            self._pub_endpoint = self._extract_tcp_endpoint(pub, host)
-            self._ctrl_endpoint = self._extract_tcp_endpoint(ctrl, host)
-            if write_endpoint_file:
-                self._write_endpoint_file()
-        else:
-            self._ingest_endpoint = None
-            self._pub_endpoint = None
-            self._ctrl_endpoint = None
-
-        self._stop_event = asyncio.Event()
-        self._running = True
-        self._ready.set()
-
-        # Launch any coroutines queued before startup
-        for factory in self._pending_coros:
-            self._spawn_task(factory())
-        self._pending_coros.clear()
-
-        tasks = [asyncio.create_task(self._pump_ingest(ingest, pub), name="bus-ingest")]
-        if ctrl is not None:
-            tasks.append(asyncio.create_task(self._pump_ctrl(ctrl), name="bus-ctrl"))
-
+        ctrl = None
+        tasks = []
         try:
-            await self._stop_event.wait()
+            ingest.setsockopt(zmq.LINGER, 0)
+            ingest.setsockopt(zmq.RCVHWM, 10000)
+            ingest.bind(INPROC_INGEST)
+            pub.setsockopt(zmq.LINGER, 0)
+            pub.setsockopt(zmq.SNDHWM, 10000)
+            pub.bind(INPROC_PUB)
+            if bind_tcp:
+                host = settings.BUS_HOST
+                ingest.bind(f"tcp://{host}:{settings.BUS_LOG_PORT}")
+                pub.bind(f"tcp://{host}:{settings.BUS_PUB_PORT}")
+                ctrl = actx.socket(zmq.ROUTER)
+                ctrl.setsockopt(zmq.LINGER, 0)
+                ctrl.bind(f"tcp://{host}:{settings.BUS_CTRL_PORT}")
+                self._ingest_endpoint = self._extract_tcp_endpoint(ingest, host)
+                self._pub_endpoint = self._extract_tcp_endpoint(pub, host)
+                self._ctrl_endpoint = self._extract_tcp_endpoint(ctrl, host)
+                if write_endpoint_file:
+                    self._write_endpoint_file()
+            self._stop_event = asyncio.Event()
+            if self._stop_requested:
+                self._stop_event.set()
+            self._running = True
+            self._ready.set()
+            for factory in self._pending_coros:
+                self._spawn_task(factory())
+            self._pending_coros.clear()
+            tasks = [asyncio.create_task(self._pump_ingest(ingest, pub), name="bus-ingest")]
+            if ctrl is not None:
+                tasks.append(asyncio.create_task(self._pump_ctrl(ctrl), name="bus-ctrl"))
+            stop = asyncio.create_task(self._stop_event.wait())
+            tasks.append(stop)
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if stop not in done:
+                for task in done:
+                    task.result()
+                raise BusError("Bus pump exited unexpectedly")
         finally:
             for t in tasks:
                 t.cancel()
@@ -218,9 +226,8 @@ class MessageBus:
             ingest.close(linger=0)
             pub.close(linger=0)
             if ctrl is not None:
-                # Give the last RPC reply time to reach the client before the
-                # context is torn down. A zero linger can drop the shutdown
-                # acknowledgement that was just written.
+                # send_control confirms receipt before teardown. Legacy clients
+                # still get a bounded drain rather than an arbitrary sleep.
                 ctrl.close(linger=1000)
             if write_endpoint_file:
                 self._remove_endpoint_file()
@@ -278,13 +285,28 @@ class MessageBus:
                 continue
             identity, empty, body = frames[0], frames[1], frames[2]
             cmd = None
+            receipt = None
             try:
                 req = json.loads(body.decode("utf-8"))
                 cmd = req.get("cmd")
                 handler = self._rpc_handlers.get(cmd)
-                if handler is None:
+                if cmd == "shutdown_received":
+                    token = (req.get("args") or {}).get("token")
+                    if not isinstance(token, str):
+                        raise ValueError("Invalid shutdown receipt")
+                    receipt = (identity, token)
+                    resp = {"ok": True, "result": True}
+                elif handler is None:
                     resp = {"ok": False, "error": f"unknown_command:{cmd}"}
                 else:
+                    if cmd == "shutdown":
+                        token = req.get("shutdown_token")
+                        if token is not None and not isinstance(token, str):
+                            raise ValueError("Invalid shutdown token")
+                        with self._shutdown_lock:
+                            self.mark_shutdown_requested()
+                            if token:
+                                self._shutdown_receipts.add((identity, token))
                     out = handler(req.get("args") or {})
                     if asyncio.iscoroutine(out):
                         out = await out
@@ -292,8 +314,12 @@ class MessageBus:
             except Exception as exc:
                 resp = {"ok": False, "error": str(exc)}
             await ctrl.send_multipart([identity, empty, json.dumps(resp).encode("utf-8")])
-            if cmd == "shutdown":
-                self._shutdown_reply_sent.set()
+            if cmd in ("shutdown", "shutdown_received"):
+                with self._shutdown_lock:
+                    if receipt:
+                        self._shutdown_receipts.discard(receipt)
+                    if not self._shutdown_receipts:
+                        self._shutdown_reply_sent.set()
 
     def _dispatch_local(self, topic: str, payload: Any) -> None:
         with self._sub_lock:
@@ -383,7 +409,7 @@ class MessageBus:
         self._local.push_sock = None
         self._local.push_ctx_id = None
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 5.0) -> bool:
         with self._lock:
             self._stop_requested = True
             loop = self._loop
@@ -396,7 +422,9 @@ class MessageBus:
                     pass
 
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=5)
+            thread.join(timeout=max(0.0, timeout))
+            if thread.is_alive():
+                return False
 
         with self._lock:
             for _, sock in self._local_sockets:
@@ -421,10 +449,12 @@ class MessageBus:
                 except Exception:
                     pass
             self._ctx = None
+        return True
 
     def mark_shutdown_requested(self) -> None:
         """Record that a shutdown RPC is being handled."""
         self._shutdown_requested.set()
+        self._shutdown_reply_sent.clear()
 
     def wait_shutdown_reply(self, timeout: float | None = None) -> bool:
         """Wait until the shutdown RPC reply has been written to the client."""
@@ -441,6 +471,8 @@ class MessageBus:
         self._stop_requested = False
         self._shutdown_requested.clear()
         self._shutdown_reply_sent.clear()
+        self._shutdown_receipts.clear()
+        self.on_failure = None
 
 
 bus = MessageBus()
@@ -471,9 +503,22 @@ def send_control(cmd: str, args: dict[str, Any] | None = None,
     sock.setsockopt(zmq.SNDTIMEO, timeout_ms)
     try:
         sock.connect(endpoint)
-        sock.send(json.dumps({"cmd": cmd, "args": args or {}}).encode("utf-8"))
+        request = {"cmd": cmd, "args": args or {}}
+        if cmd == "shutdown":
+            request["shutdown_token"] = uuid4().hex
+        sock.send(json.dumps(request).encode("utf-8"))
         raw = sock.recv()
-        return json.loads(raw.decode("utf-8"))
+        response = json.loads(raw.decode("utf-8"))
+        if cmd == "shutdown":
+            # Confirm actual receipt on the same connection. The public shutdown
+            # response stays unchanged; old servers may reject this extra RPC.
+            try:
+                sock.send_json({"cmd": "shutdown_received",
+                                "args": {"token": request["shutdown_token"]}})
+                sock.recv()
+            except zmq.ZMQError:
+                pass
+        return response
     except zmq.ZMQError:
         return None
     finally:

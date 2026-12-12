@@ -94,3 +94,6 @@ class LiveDashboard:
             self.closed = True
             self.clients.clear()
             self.changed.set()
+            observer = self.observer
+        if observer is not None and observer is not threading.current_thread():
+            observer.join()

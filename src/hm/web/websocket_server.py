@@ -24,6 +24,9 @@ class SocketIOWebServer(WebServer):
         self._server_thread = None
         self._recent_logs = deque(maxlen=500)
         self._subscribed = False
+        self._lifecycle_lock = threading.RLock()
+        self._closed = False
+        self.on_failure = None
 
         self._register_socketio_handlers()
 
@@ -65,6 +68,16 @@ class SocketIOWebServer(WebServer):
             print(f"[LogStreamer] Error: {exc}")
 
     def start(self, threaded=True):
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("A stopped web server cannot be restarted; create a new instance")
+            if self._server is not None:
+                return
+            self._start()
+        if not threaded and self._server_thread is not None:
+            self._server_thread.join()
+
+    def _start(self):
         self._stop_event.clear()
         self.dashboard.closed = False
         if not self._subscribed:
@@ -80,31 +93,53 @@ class SocketIOWebServer(WebServer):
             print(f"Starting Flask-SocketIO server on {self.host}:{self.port}")
             try:
                 server.serve_forever()
-            except Exception:
+                if not self._stop_event.is_set() and self.on_failure:
+                    self.on_failure("web", RuntimeError("Web server exited unexpectedly"))
+            except BaseException as exc:
                 if not self._stop_event.is_set():
-                    raise
+                    if self.on_failure:
+                        self.on_failure("web", exc)
+                    else:
+                        raise
 
-        if threaded:
-            self._server_thread = threading.Thread(target=run_server, daemon=True)
-            self._server_thread.start()
-        else:
-            run_server()
+        self._server_thread = threading.Thread(target=run_server, daemon=True)
+        self._server_thread.start()
 
     def stop(self):
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._stop()
+
+    def _stop(self):
         print("Stopping WebSocket server")
         self._stop_event.set()
+        # Stop accepting connections before waiting on application observers.
+        server = self._server
+        if server is not None:
+            server.shutdown()
         self.dashboard.stop()
+        manager = self.socketio.server.manager
+        for sid, _ in list(manager.get_participants('/', None)):
+            self.socketio.server.disconnect(sid, namespace='/')
+        # Engine.IO's disconnect() defaults to queue.join(), which waits forever
+        # for a polling client that has already gone away. Close its sockets
+        # without waiting for client reads, then let disconnect remove them.
+        # This small adapter is verified against the pinned Engine.IO release.
+        engineio = self.socketio.server.eio
+        for connection in list(engineio.sockets.values()):
+            connection.close(wait=False, reason=engineio.reason.SERVER_DISCONNECT)
+        engineio.disconnect()
+        self.socketio.server.shutdown()
         if self._subscribed:
             bus.unsubscribe("log.", self._on_bus_log)
             bus.unsubscribe("task.changed", self._on_bus_task_changed)
             bus.unsubscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = False
         task_changed.disconnect(self._on_task_changed)
-        server = getattr(self, "_server", None)
-        if server is not None:
-            server.shutdown()
         if self._server_thread and self._server_thread.is_alive():
-            self._server_thread.join(timeout=5)
+            self._server_thread.join()
         if server is not None:
             server.server_close()
             self._server = None

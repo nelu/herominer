@@ -78,6 +78,8 @@ NUITKA_ARGS=(
   --include-package=hm
   --include-package=oslo_service
   --include-package=oslo_config
+  --include-distribution-metadata=oslo.service
+  --include-distribution-metadata=oslo.config
   '--onefile-tempdir-spec=c:\hm\app'
 )
 
