@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   prepare-tooling:
-    name: Prepare tooling image and Nuitka cache
+    name: Publish the latest build-cache image
     if: github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 180
@@ -26,7 +26,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Publish tooling and warm the cache
+      - name: Build and publish the build-cache image
         uses: ./.github/actions/tooling
         with:
           prepare: 'true'
@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: write
-      packages: read
+      packages: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
           "clean_version=$cleanVersion" >> $env:GITHUB_ENV
           "windows_version=$windowsVersion" >> $env:GITHUB_ENV
 
-      - name: Resolve tooling image and Nuitka cache
+      - name: Resolve builder and build-cache image
         id: tooling
         uses: ./.github/actions/tooling
         with:
@@ -65,13 +65,18 @@ jobs:
         shell: powershell
         env:
           CERT_PASS: ${{ secrets.CERT_PASS }}
-          TOOLING_IMAGE: ${{ steps.tooling.outputs.image }}
+          BUILDER_IMAGE: ${{ steps.tooling.outputs.builder }}
+          CACHE_IMAGE: ${{ steps.tooling.outputs.image }}
+          FINGERPRINT: ${{ steps.tooling.outputs.fingerprint }}
         run: |
           ./scripts/build-docker.ps1 `
-            -ToolingImage $env:TOOLING_IMAGE `
-            -SkipToolingBuild `
+            -BuilderImage $env:BUILDER_IMAGE `
+            -CacheImage $env:CACHE_IMAGE `
+            -Fingerprint $env:FINGERPRINT `
+            -TryPullBuilder `
+            -TryPullCache `
+            -PushCache `
             -AppVersion "${{ env.windows_version }}" `
-            -CacheDirectory .nuitka-cache `
             -RunTests
 
       - name: Pack release files

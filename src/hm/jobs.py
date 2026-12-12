@@ -221,6 +221,8 @@ class AsyncTaskRunner:
         self._worker_wake = asyncio.Event()
         self._sched_wake = asyncio.Event()
         self._async_stop = asyncio.Event()
+        if self._stop_event.is_set():
+            self._async_stop.set()
 
         with _wakeup_lock:
             _wakeup_callbacks.append(self.wake)

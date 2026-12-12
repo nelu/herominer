@@ -1,5 +1,3 @@
 *
-!base.Dockerfile
-!windows.Dockerfile
+!Dockerfile
 !requirements.lock
-!nuitka-build.py

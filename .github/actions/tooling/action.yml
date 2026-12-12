@@ -1,37 +1,35 @@
-name: Resolve HeroMiner tooling and Nuitka cache
-description: Select a compatible Windows tooling image and optionally publish it and warm the Nuitka cache
+name: Resolve HeroMiner builder and build-cache image
+description: Select the Windows builder/build-cache images and optionally publish the latest build commit
 
 inputs:
   prepare:
-    description: Publish the tooling image and save the warmed Nuitka cache
+    description: Build the application and publish the committed build-cache image
     default: 'false'
 
 outputs:
   image:
-    description: Local tooling image reference
-    value: ${{ steps.tooling.outputs.local }}
+    description: Build-cache image reference
+    value: ${{ steps.images.outputs.cache-remote }}
+  builder:
+    description: Builder image reference
+    value: ${{ steps.images.outputs.builder-remote }}
   fingerprint:
     description: Tooling configuration fingerprint
-    value: ${{ steps.tooling.outputs.fingerprint }}
-  cache-prefix:
-    description: Nuitka cache key prefix
-    value: ${{ steps.tooling.outputs.cache-prefix }}
+    value: ${{ steps.images.outputs.fingerprint }}
 
 runs:
   using: composite
   steps:
-    - name: Identify the tooling image and cache
-      id: tooling
+    - name: Identify the builder, build-cache image and fingerprint
+      id: images
       shell: bash
       run: |
-        files=(base.Dockerfile windows.Dockerfile requirements.lock nuitka-build.py)
+        files=(Dockerfile requirements.lock build.nuitka.sh)
         fingerprint=$(sha256sum -- "${files[@]}" | sha256sum | cut -d' ' -f1)
         owner=${GITHUB_REPOSITORY_OWNER,,}
         echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
-        echo "remote=ghcr.io/$owner/herominer:tooling-windows" >> "$GITHUB_OUTPUT"
-        echo "base=ghcr.io/$owner/herominer:builder-py313-vctools" >> "$GITHUB_OUTPUT"
-        echo "local=herominer:tooling-windows" >> "$GITHUB_OUTPUT"
-        echo "cache-prefix=nuitka-v1-windows-amd64-$fingerprint-" >> "$GITHUB_OUTPUT"
+        echo "cache-remote=ghcr.io/$owner/herominer:build-cache-windows" >> "$GITHUB_OUTPUT"
+        echo "builder-remote=ghcr.io/$owner/herominer:builder-py313-vctools" >> "$GITHUB_OUTPUT"
 
     - name: Sign in to GHCR
       shell: bash
@@ -39,82 +37,20 @@ runs:
         GHCR_TOKEN: ${{ github.token }}
       run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-    - name: Pull the tooling image
-      id: pull
-      shell: bash
-      env:
-        REMOTE_IMAGE: ${{ steps.tooling.outputs.remote }}
-        LOCAL_IMAGE: ${{ steps.tooling.outputs.local }}
-        FINGERPRINT: ${{ steps.tooling.outputs.fingerprint }}
-      run: |
-        if docker pull "$REMOTE_IMAGE"; then
-          actual=$(docker image inspect --format '{{ index .Config.Labels "io.herominer.tooling.fingerprint" }}' "$REMOTE_IMAGE" 2>/dev/null || true)
-          if [[ "$actual" == "$FINGERPRINT" ]]; then
-            echo "Using tooling from $REMOTE_IMAGE"
-            docker tag "$REMOTE_IMAGE" "$LOCAL_IMAGE"
-            echo 'hit=true' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "Published tooling fingerprint does not match; building locally."
-        else
-          echo "Cannot pull $REMOTE_IMAGE; building locally."
-        fi
-        echo 'hit=false' >> "$GITHUB_OUTPUT"
-
-    - name: Build the tooling image on a miss
-      if: steps.pull.outputs.hit != 'true'
+    - name: Build and publish the build-cache image
+      if: inputs.prepare == 'true'
       shell: powershell
       env:
-        LOCAL_IMAGE: ${{ steps.tooling.outputs.local }}
-        BASE_IMAGE: ${{ steps.tooling.outputs.base }}
-        FINGERPRINT: ${{ steps.tooling.outputs.fingerprint }}
-        PREPARE: ${{ inputs.prepare }}
-      run: |
-        $buildArgs = @(
-          './scripts/build-docker.ps1',
-          '-ToolingOnly',
-          '-ToolingImage', $env:LOCAL_IMAGE,
-          '-BaseImage', $env:BASE_IMAGE,
-          '-Fingerprint', $env:FINGERPRINT,
-          '-TryPullBase',
-          '-Isolation', 'process'
-        )
-        if ($env:PREPARE -eq 'true') { $buildArgs += '-PushBase' }
-        & $buildArgs
-
-    - name: Publish newly built tooling
-      if: inputs.prepare == 'true' && steps.pull.outputs.hit != 'true'
-      shell: bash
-      env:
-        IMAGE: ${{ steps.tooling.outputs.local }}
-        REMOTE_IMAGE: ${{ steps.tooling.outputs.remote }}
-      run: |
-        docker tag "$IMAGE" "$REMOTE_IMAGE"
-        docker push "$REMOTE_IMAGE"
-
-    - name: Restore Nuitka cache
-      id: cache
-      uses: actions/cache/restore@v4
-      with:
-        path: .nuitka-cache
-        key: ${{ steps.tooling.outputs.cache-prefix }}${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: ${{ steps.tooling.outputs.cache-prefix }}
-
-    - name: Warm the Nuitka cache
-      if: inputs.prepare == 'true' && steps.cache.outputs.cache-hit != 'true'
-      shell: powershell
-      env:
-        LOCAL_IMAGE: ${{ steps.tooling.outputs.local }}
+        BUILDER_IMAGE: ${{ steps.images.outputs.builder-remote }}
+        CACHE_IMAGE: ${{ steps.images.outputs.cache-remote }}
+        FINGERPRINT: ${{ steps.images.outputs.fingerprint }}
       run: |
         ./scripts/build-docker.ps1 `
-          -ToolingImage $env:LOCAL_IMAGE `
-          -SkipToolingBuild `
-          -CacheDirectory .nuitka-cache `
+          -BuilderImage $env:BUILDER_IMAGE `
+          -CacheImage $env:CACHE_IMAGE `
+          -Fingerprint $env:FINGERPRINT `
+          -TryPullBuilder `
+          -TryPullCache `
+          -PushBuilder `
+          -PushCache `
           -Isolation process
-
-    - name: Save the warmed Nuitka cache
-      if: inputs.prepare == 'true' && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
-      with:
-        path: .nuitka-cache
-        key: ${{ steps.cache.outputs.cache-primary-key }}

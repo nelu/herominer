@@ -87,6 +87,11 @@ def _stop_runner():
         _runner.stop()
 
 
+def stop_scheduler():
+    """Stop the running scheduler loop, if any."""
+    _stop_runner()
+
+
 def _on_bus_event(_topic, payload):
     ingest_remote_event(_topic, payload)
     _wake_runner()
@@ -102,7 +107,7 @@ def _tick():
         _stop_runner()
 
 
-def run_scheduled_tasks():
+def run_scheduled_tasks(stop_event=None):
     global _runner
     from .daily import run_all_tasks as DailyTasks
     from .hourly import run_all_tasks as HourlyTasks
@@ -131,6 +136,8 @@ def run_scheduled_tasks():
 
     jobs.enqueue_initial_due()
     _runner = jobs.AsyncTaskRunner(on_tick=_tick)
+    if stop_event is not None and stop_event.is_set():
+        _runner.stop()
     log.info("Asyncio multi-task scheduler started...")
 
     try:

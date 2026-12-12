@@ -42,3 +42,10 @@ The worker reads jQuery and `collect-bonus-links.js` from packaged assets, then 
 ```
 
 To test the worker and bundle in an isolated Chromium profile, set `HM_RUN_INTEGRATION_TESTS=1` and run `python -m unittest -v tests.test_bundled_collector tests.test_social_config`. The collector test serves a local fixture feed, appends a post only after scrolling, checks that the bundle leaves page globals alone, and exercises Stop during a blocked navigation.
+
+## Daemon lifecycle
+
+`[migration] lifecycle = oslo` selects the supervised lifecycle in `hm.lifecycle`; the default `native` value keeps the previous daemon path. The lifecycle starts facilities in this order: bus, web, jobs, driver. It stops them in this order: web, jobs, driver, bus.
+
+Each facility stop has a five-second budget. A facility that exceeds it is logged as `shutdown: <facility> did not stop within 5.0s` and the remaining facilities still stop, so the process can exit even when the browser is wedged. The shutdown RPC sets an event and returns `{"stopping": true}`; the bus is stopped last, after the reply has been written. Ctrl+C and console close request the same stop path.
+

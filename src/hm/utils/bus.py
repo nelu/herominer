@@ -62,6 +62,11 @@ class MessageBus:
         # command_name -> async/sync handler(payload) -> dict
         self._rpc_handlers: dict[str, Callable[[dict[str, Any]], Any]] = {}
 
+        # Shutdown RPC acknowledgement ordering: the lifecycle waits for the
+        # reply to be written before it stops the bus.
+        self._shutdown_requested = threading.Event()
+        self._shutdown_reply_sent = threading.Event()
+
         # async coroutines started on the bus loop
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._pending_coros: list[Callable[[], Awaitable[Any]]] = []
@@ -110,6 +115,8 @@ class MessageBus:
             self._stop_requested = False
             self._bind_tcp = bind_tcp
             self._ready.clear()
+            self._shutdown_requested.clear()
+            self._shutdown_reply_sent.clear()
             self.context()
             self.async_context()
 
@@ -211,7 +218,10 @@ class MessageBus:
             ingest.close(linger=0)
             pub.close(linger=0)
             if ctrl is not None:
-                ctrl.close(linger=0)
+                # Give the last RPC reply time to reach the client before the
+                # context is torn down. A zero linger can drop the shutdown
+                # acknowledgement that was just written.
+                ctrl.close(linger=1000)
             if write_endpoint_file:
                 self._remove_endpoint_file()
 
@@ -267,6 +277,7 @@ class MessageBus:
             if len(frames) < 3:
                 continue
             identity, empty, body = frames[0], frames[1], frames[2]
+            cmd = None
             try:
                 req = json.loads(body.decode("utf-8"))
                 cmd = req.get("cmd")
@@ -281,6 +292,8 @@ class MessageBus:
             except Exception as exc:
                 resp = {"ok": False, "error": str(exc)}
             await ctrl.send_multipart([identity, empty, json.dumps(resp).encode("utf-8")])
+            if cmd == "shutdown":
+                self._shutdown_reply_sent.set()
 
     def _dispatch_local(self, topic: str, payload: Any) -> None:
         with self._sub_lock:
@@ -409,6 +422,16 @@ class MessageBus:
                     pass
             self._ctx = None
 
+    def mark_shutdown_requested(self) -> None:
+        """Record that a shutdown RPC is being handled."""
+        self._shutdown_requested.set()
+
+    def wait_shutdown_reply(self, timeout: float | None = None) -> bool:
+        """Wait until the shutdown RPC reply has been written to the client."""
+        if not self._shutdown_requested.is_set():
+            return True
+        return self._shutdown_reply_sent.wait(timeout)
+
     def reset_for_tests(self) -> None:
         self.stop()
         with self._sub_lock:
@@ -416,6 +439,8 @@ class MessageBus:
         self._rpc_handlers.clear()
         self._pending_coros.clear()
         self._stop_requested = False
+        self._shutdown_requested.clear()
+        self._shutdown_reply_sent.clear()
 
 
 bus = MessageBus()

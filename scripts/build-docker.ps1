@@ -1,26 +1,28 @@
 <#
 .SYNOPSIS
-    Builds the HeroMiner Windows executable with a reusable, cache-warmed tooling image.
+    Builds the HeroMiner Windows executable with a committed build-cache image.
 
 .DESCRIPTION
-    The tooling image is split from the application sources:
+    A single Dockerfile builds the builder image (Visual Studio toolchain, Python,
+    Git Bash and the Python dependencies). Each successful build container is
+    committed into a build-cache image whose writable layer holds the warm Nuitka
+    cache, so the next build starts from the previous build's cache. The
+    application sources and the build output are mounted, so only the Nuitka
+    cache enters the committed layer.
 
-      * base.Dockerfile    -> Windows toolchain (Visual Studio Build Tools, Python, Git).
-      * windows.Dockerfile -> Python dependencies plus a warm Nuitka cache seed.
+    The build-cache image published by CI is the docker commit from the most
+    recent build; there is no separate cache-seed stage, cache volume or
+    reseeding step.
 
-    Application sources are mounted read-only at build time, so editing the source
-    never invalidates an image layer. The Nuitka cache is stored either in a
-    persistent Docker volume or a host directory (for actions/cache).
+.PARAMETER BuilderImage
+    Builder image tag. Defaults to herominer:builder-py313-<osSuffix>.
 
-.PARAMETER BaseImage
-    Toolchain image tag. Defaults to herominer:builder-py313-<osSuffix>.
+.PARAMETER CacheImage
+    Build-cache image tag to use or produce. Defaults to
+    herominer:build-cache-<osSuffix>.
 
-.PARAMETER ToolingImage
-    Tooling image tag to build or use. Defaults to herominer:tooling-<osSuffix>.
-
-.PARAMETER SkipToolingBuild
-    Use the existing ToolingImage and skip its build. The image must be present
-    locally.
+.PARAMETER SkipBuild
+    Resolve the builder and build-cache images, then exit.
 
 .PARAMETER AppVersion
     Version passed to the Nuitka build. Defaults to 1.0.0.
@@ -43,33 +45,28 @@
     Memory assigned to Docker build steps and the Nuitka container. Defaults to
     half of the host's physical memory, capped at 16 GiB.
 
-.PARAMETER CacheVolume
-    Docker volume used for persistent Nuitka compiler caches. Defaults to a
-    host-OS-specific volume name.
-
-.PARAMETER CacheDirectory
-    Optional host directory mounted instead of the cache volume. Use this with
-    actions/cache in CI.
-
 .PARAMETER Fingerprint
-    Tooling fingerprint stored as an image label. Computed from the Dockerfiles,
-    requirements.lock and nuitka-build.py when omitted.
+    Build fingerprint stored as an image label. Computed from the Dockerfile,
+    requirements.lock and build.nuitka.sh when omitted.
 
-.PARAMETER TryPullBase
-    Pull BaseImage first and skip the base build when the pull succeeds.
+.PARAMETER TryPullBuilder
+    Pull BuilderImage and reuse it when its fingerprint label matches.
 
-.PARAMETER PushBase
-    Push BaseImage after it has been built (never pushed when pulled/skipped).
+.PARAMETER PushBuilder
+    Push BuilderImage after it has been built (never pushed when pulled/skipped).
 
-.PARAMETER TryPullTooling
-    Pull ToolingImage and reuse it when its fingerprint label matches.
+.PARAMETER TryPullCache
+    Pull CacheImage and reuse it when its fingerprint label matches.
 
-.PARAMETER PushTooling
-    Push ToolingImage after it has been built.
+.PARAMETER PushCache
+    Push CacheImage after a build container has been committed.
 
-.PARAMETER ToolingOnly
-    Prepare the tooling image and exit. No application sources or certificate
-    are required.
+.PARAMETER ResetCache
+    Remove the local CacheImage so the next build starts from the builder image
+    and flattens the committed layer chain.
+
+.PARAMETER NoCommitCache
+    Run the build without committing the build container to CacheImage.
 
 .PARAMETER RunTests
     Run the unit test suite before compiling.
@@ -85,27 +82,25 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-docker.ps1 -AppVersion 1.0.0
 
 .EXAMPLE
-    .\scripts\build-docker.ps1 -ToolingOnly -ToolingImage herominer:tooling-ltsc2022 -Isolation process
+    .\scripts\build-docker.ps1 -TryPullBuilder -TryPullCache -PushCache -Isolation process
 #>
 [CmdletBinding()]
 param(
-    [string]$BaseImage,
-    [Alias('AppImage')][string]$ToolingImage,
+    [string]$BuilderImage,
+    [string]$CacheImage,
     [string]$AppVersion = '1.0.0',
     [string]$CertPass = $env:CERT_PASS,
     [string]$BuildToolsImage,
     [string]$Isolation,
     [int]$CpuCount,
     [string]$Memory,
-    [string]$CacheVolume,
-    [string]$CacheDirectory,
     [string]$Fingerprint,
-    [switch]$TryPullBase,
-    [switch]$PushBase,
-    [switch]$TryPullTooling,
-    [switch]$PushTooling,
-    [switch]$SkipToolingBuild,
-    [switch]$ToolingOnly,
+    [switch]$TryPullBuilder,
+    [switch]$PushBuilder,
+    [switch]$TryPullCache,
+    [switch]$PushCache,
+    [switch]$ResetCache,
+    [switch]$NoCommitCache,
     [switch]$RunTests,
     [switch]$UseBuildKit,
     [switch]$NoCache
@@ -210,8 +205,35 @@ function Invoke-TransientContainer {
     }
 }
 
-function Get-ToolingFingerprint {
-    $files = @('base.Dockerfile', 'windows.Dockerfile', 'requirements.lock', 'nuitka-build.py')
+function Get-ImageFingerprint {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Image
+    )
+
+    $result = Invoke-DockerCapture -Arguments @('inspect', '--format', '{{json .Config.Labels}}', $Image)
+    if ($result.ExitCode -ne 0) {
+        return $null
+    }
+    $text = "$($result.Output)".Trim()
+    if (-not $text -or $text -eq 'null') {
+        return $null
+    }
+    try {
+        $labels = $text | ConvertFrom-Json
+    }
+    catch {
+        return $null
+    }
+    $property = $labels.PSObject.Properties['io.herominer.build.fingerprint']
+    if ($null -eq $property) {
+        return $null
+    }
+    return "$($property.Value)"
+}
+
+function Get-BuildFingerprint {
+    $files = @('Dockerfile', 'requirements.lock', 'build.nuitka.sh')
     $parts = foreach ($file in $files) {
         $path = Join-Path $repoRoot $file
         if (-not (Test-Path -LiteralPath $path)) {
@@ -267,17 +289,17 @@ else {
 if (-not $BuildToolsImage) {
     $BuildToolsImage = $detectedBuildToolsImage
 }
-if (-not $BaseImage) {
-    $BaseImage = "herominer:builder-py313-$osSuffix"
+if (-not $BuilderImage) {
+    $BuilderImage = "herominer:builder-py313-$osSuffix"
 }
-if (-not $ToolingImage) {
-    $ToolingImage = "herominer:tooling-$osSuffix"
+if (-not $CacheImage) {
+    $CacheImage = "herominer:build-cache-$osSuffix"
 }
 if (-not $CertPass) {
     $CertPass = 'MyStrongPassword'
 }
 if (-not $Fingerprint) {
-    $Fingerprint = Get-ToolingFingerprint
+    $Fingerprint = Get-BuildFingerprint
 }
 
 $hostComputer = Get-CimInstance Win32_ComputerSystem
@@ -287,9 +309,6 @@ if ($CpuCount -le 0) {
 if (-not $Memory) {
     $memoryGiB = [math]::Max(2, [math]::Min(16, [math]::Floor(($hostComputer.TotalPhysicalMemory / 1GB) / 2)))
     $Memory = "${memoryGiB}g"
-}
-if (-not $CacheVolume) {
-    $CacheVolume = "herominer-nuitka-cache-$osSuffix"
 }
 
 $useBuildKit = $false
@@ -321,100 +340,82 @@ if ($NoCache) {
 }
 
 Write-Host "Host build   : $hostBuild"
-Write-Host "Base image   : $BaseImage"
+Write-Host "Builder image: $BuilderImage"
 Write-Host "Tools image  : $BuildToolsImage"
-Write-Host "Tooling image: $ToolingImage"
+Write-Host "Cache image  : $CacheImage"
 Write-Host "Fingerprint  : $Fingerprint"
 Write-Host "App version  : $AppVersion"
 Write-Host "Builder      : $(if ($useBuildKit) { 'BuildKit' } else { 'classic' })"
 Write-Host "Nuitka CPUs  : $CpuCount"
 Write-Host "Nuitka memory: $Memory"
-Write-Host "Nuitka cache : $(if ($CacheDirectory) { $CacheDirectory } else { $CacheVolume })"
-
-$skipToolingBuild = $false
-if ($SkipToolingBuild) {
-    $inspect = Invoke-DockerCapture -Arguments @('image', 'inspect', $ToolingImage)
-    if ($inspect.ExitCode -ne 0) {
-        throw "Tooling image is not available locally: $ToolingImage"
-    }
-    Write-Host 'Skipping tooling build; using the existing image.'
-    $skipToolingBuild = $true
-}
-elseif ($TryPullTooling) {
-    Write-Host "Trying to pull tooling image $ToolingImage..."
-    $pull = Invoke-DockerCapture -Arguments @('pull', $ToolingImage)
-    if ($pull.ExitCode -eq 0) {
-        $label = Invoke-DockerCapture -Arguments @(
-            'inspect', '--format',
-            '{{ index .Config.Labels "io.herominer.tooling.fingerprint" }}',
-            $ToolingImage
-        )
-        $labelText = "$($label.Output)".Trim()
-        if ($label.ExitCode -eq 0 -and $labelText -eq $Fingerprint) {
-            Write-Host 'Tooling fingerprint matches; skipping tooling build.'
-            $skipToolingBuild = $true
-        }
-        else {
-            Write-Host 'Pulled tooling image fingerprint does not match; rebuilding.'
-        }
-    }
-    else {
-        Write-Host 'Tooling image not available; it will be built.'
-    }
-}
 
 try {
-    if (-not $skipToolingBuild) {
-        $skipBaseBuild = $false
-        if ($TryPullBase) {
-            Write-Host "Trying to pull base image $BaseImage..."
-            $pulled = Invoke-DockerCapture -Arguments @('pull', $BaseImage)
-            if ($pulled.ExitCode -eq 0) {
-                Write-Host 'Base image pulled; skipping base build.'
-                $skipBaseBuild = $true
+    $builderReady = $false
+    if ($TryPullBuilder) {
+        Write-Host "Trying to pull builder image $BuilderImage..."
+        $pull = Invoke-DockerCapture -Arguments @('pull', $BuilderImage)
+        if ($pull.ExitCode -eq 0) {
+            $label = Get-ImageFingerprint -Image $BuilderImage
+            if ($label -eq $Fingerprint) {
+                Write-Host 'Builder fingerprint matches; skipping builder build.'
+                $builderReady = $true
             }
             else {
-                Write-Host 'Base image not available; it will be built.'
+                Write-Host 'Pulled builder fingerprint does not match; rebuilding.'
             }
         }
-
-        if (-not $skipBaseBuild) {
-            $baseArgs = $commonArgs + @(
-                '-f', 'base.Dockerfile',
-                '--build-arg', "BUILD_TOOLS_IMAGE=$BuildToolsImage",
-                '-t', $BaseImage,
-                '.'
-            )
-            $baseStart = Get-Date
-            Invoke-Docker -Arguments $baseArgs
-            $baseElapsed = (Get-Date) - $baseStart
-            Write-Host ("Base image built in {0:n1} min." -f $baseElapsed.TotalMinutes)
-            if ($PushBase) {
-                Invoke-Docker -Arguments @('push', $BaseImage)
-            }
-        }
-
-        $toolingArgs = $commonArgs + @(
-            '-f', 'windows.Dockerfile',
-            '--target', 'tooling',
-            '--build-arg', "BASE_IMAGE=$BaseImage",
-            '--label', "io.herominer.tooling.fingerprint=$Fingerprint",
-            '--label', 'org.opencontainers.image.source=https://github.com/nelu/herominer',
-            '-t', $ToolingImage,
-            '.'
-        )
-        $toolingStart = Get-Date
-        Invoke-Docker -Arguments $toolingArgs
-        $toolingElapsed = (Get-Date) - $toolingStart
-        Write-Host ("Tooling image built in {0:n1} min." -f $toolingElapsed.TotalMinutes)
-
-        if ($PushTooling) {
-            Invoke-Docker -Arguments @('push', $ToolingImage)
+        else {
+            Write-Host 'Builder image not available; it will be built.'
         }
     }
 
-    if ($ToolingOnly) {
-        Write-Host "Tooling image ready: $ToolingImage"
+    if (-not $builderReady) {
+        $builderArgs = $commonArgs + @(
+            '-f', 'Dockerfile',
+            '--build-arg', "BUILD_TOOLS_IMAGE=$BuildToolsImage",
+            '--label', "io.herominer.build.fingerprint=$Fingerprint",
+            '--label', 'org.opencontainers.image.source=https://github.com/nelu/herominer',
+            '-t', $BuilderImage,
+            '.'
+        )
+        $builderStart = Get-Date
+        Invoke-Docker -Arguments $builderArgs
+        $builderElapsed = (Get-Date) - $builderStart
+        Write-Host ("Builder image built in {0:n1} min." -f $builderElapsed.TotalMinutes)
+        if ($PushBuilder) {
+            Invoke-Docker -Arguments @('push', $BuilderImage)
+        }
+    }
+
+    if ($ResetCache) {
+        Write-Host "Resetting local build-cache image $CacheImage..."
+        Invoke-DockerCapture -Arguments @('rmi', '-f', $CacheImage) | Out-Null
+    }
+
+    $cacheReady = $false
+    if (-not $ResetCache) {
+        if ($TryPullCache) {
+            Write-Host "Trying to pull build-cache image $CacheImage..."
+            $pull = Invoke-DockerCapture -Arguments @('pull', $CacheImage)
+            if ($pull.ExitCode -ne 0) {
+                Write-Host 'Build-cache image not available; starting from the builder image.'
+            }
+        }
+
+        $label = Get-ImageFingerprint -Image $CacheImage
+        if ($label -eq $Fingerprint) {
+            Write-Host 'Build-cache fingerprint matches; starting from the committed cache.'
+            $cacheReady = $true
+        }
+        elseif ($label) {
+            Write-Host 'Build-cache fingerprint does not match; starting from the builder image.'
+        }
+    }
+
+    $baseImage = if ($cacheReady) { $CacheImage } else { $BuilderImage }
+    if ($SkipBuild) {
+        Write-Host "Builder image ready: $BuilderImage"
+        Write-Host "Build-cache base   : $baseImage"
         return
     }
 
@@ -428,67 +429,60 @@ try {
             '--env', 'CERT_DIR=C:/cert',
             '--mount', "type=bind,source=$repoRoot,target=C:\app,readonly",
             '--mount', "type=bind,source=$certDir,target=C:\cert",
-            $ToolingImage,
+            $baseImage,
             'bash ./scripts/generate-cert.sh'
         )
     }
 
-    $cacheMount = "type=volume,source=$CacheVolume,target=C:\nuitka-cache"
-    if ($CacheDirectory) {
-        $cachePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDirectory)
-        [void][IO.Directory]::CreateDirectory($cachePath)
-        $cacheMount = "type=bind,source=$cachePath,target=C:\nuitka-cache"
-        Write-Host "Nuitka cache directory: $cachePath"
-    }
-
     $env:APP_VERSION = $AppVersion
-    $containerName = "herominer-build-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
-    $buildCommand = if ($RunTests) { 'bash ./build.nuitka.sh --tests' } else { 'bash ./build.nuitka.sh' }
-
-    $createArgs = @('create', '--name', $containerName)
-    if ($Isolation) {
-        $createArgs += @('--isolation', $Isolation)
-    }
-    if ($Isolation -ne 'process') {
-        $createArgs += @('--cpu-count', "$CpuCount", '--memory', $Memory)
-    }
-    $createArgs += @(
-        '--env', 'APP_VERSION',
-        '--env', 'CERT_PASS',
-        '--env', 'NUITKA_CACHE_DIR=C:\nuitka-cache',
-        '--env', 'RELEASE_DIR=C:/out',
-        '--mount', "type=bind,source=$repoRoot,target=C:\app,readonly",
-        '--mount', $cacheMount,
-        $ToolingImage,
-        $buildCommand
-    )
-
-    $buildStart = Get-Date
-    Invoke-Docker -Arguments $createArgs
-    Invoke-Docker -Arguments @('start', $containerName)
-    $state = Wait-ContainerState -Name $containerName
-    Invoke-Docker -Arguments @('logs', '--tail', '2000', $containerName)
-    if ($state.Status -ne 'exited' -or [int]$state.ExitCode -ne 0) {
-        Write-Warning "Build container '$containerName' was retained for inspection."
-        Write-Host "  docker logs $containerName"
-        Write-Host "  docker inspect $containerName"
-        Write-Host "  docker diff $containerName"
-        Write-Host "  docker rm $containerName"
-        throw "Nuitka build container $($state.Status) (exit $($state.ExitCode))"
-    }
-
     $releaseDir = Join-Path $repoRoot 'release'
     [void][IO.Directory]::CreateDirectory($releaseDir)
-    $staging = $null
     $staging = New-Item -ItemType Directory -Path (Join-Path $releaseDir ('.build-' + [guid]::NewGuid().ToString('N')))
+    $moved = $false
     try {
-        foreach ($artifact in @('cli.exe', 'run.cmd')) {
-            Invoke-Docker -Arguments @(
-                'cp', "${containerName}:C:/out/$artifact", (Join-Path $staging.FullName $artifact)
-            )
+        $containerName = "herominer-build-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
+        $buildCommand = if ($RunTests) { 'bash ./build.nuitka.sh --tests' } else { 'bash ./build.nuitka.sh' }
+
+        $createArgs = @('create', '--name', $containerName)
+        if ($Isolation) {
+            $createArgs += @('--isolation', $Isolation)
+        }
+        if ($Isolation -ne 'process') {
+            $createArgs += @('--cpu-count', "$CpuCount", '--memory', $Memory)
+        }
+        $createArgs += @(
+            '--env', 'APP_VERSION',
+            '--env', 'CERT_PASS',
+            '--env', 'NUITKA_CACHE_DIR=C:\nuitka-cache',
+            '--env', 'RELEASE_DIR=C:/out',
+            '--mount', "type=bind,source=$repoRoot,target=C:\app,readonly",
+            '--mount', "type=bind,source=$($staging.FullName),target=C:/out",
+            $baseImage,
+            $buildCommand
+        )
+
+        $buildStart = Get-Date
+        Invoke-Docker -Arguments $createArgs
+        Invoke-Docker -Arguments @('start', $containerName)
+        $state = Wait-ContainerState -Name $containerName
+        Invoke-Docker -Arguments @('logs', '--tail', '2000', $containerName)
+        if ($state.Status -ne 'exited' -or [int]$state.ExitCode -ne 0) {
+            Write-Warning "Build container '$containerName' was retained for inspection."
+            Write-Host "  docker logs $containerName"
+            Write-Host "  docker inspect $containerName"
+            Write-Host "  docker diff $containerName"
+            Write-Host "  docker rm $containerName"
+            throw "Nuitka build container $($state.Status) (exit $($state.ExitCode))"
         }
 
         $cliPath = Join-Path $staging.FullName 'cli.exe'
+        $runPath = Join-Path $staging.FullName 'run.cmd'
+        foreach ($artifact in @($cliPath, $runPath)) {
+            if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
+                throw "Missing release artifact: $artifact"
+            }
+        }
+
         $cliFileVersion = (Get-Item -LiteralPath $cliPath).VersionInfo.FileVersion
         if ($cliFileVersion -ne $AppVersion -and -not $cliFileVersion.StartsWith("$AppVersion.")) {
             throw "cli.exe version '$cliFileVersion' does not match requested version '$AppVersion'."
@@ -500,7 +494,7 @@ try {
         }
         Write-Host "cli.exe signature: $($signature.Status) ($($signature.SignerCertificate.Subject))"
 
-        $runCommand = Get-Content -LiteralPath (Join-Path $staging.FullName 'run.cmd') -Raw
+        $runCommand = Get-Content -LiteralPath $runPath -Raw
         if ($runCommand -notmatch [regex]::Escape('cli.exe')) {
             throw 'run.cmd does not reference cli.exe.'
         }
@@ -513,10 +507,25 @@ try {
             '--env', 'HM_DISABLE_DB_LOGGING=1',
             '--mount', "type=bind,source=$repoRoot,target=C:\app,readonly",
             '--mount', "type=bind,source=$($staging.FullName),target=C:\artifacts,readonly",
-            $ToolingImage,
+            $baseImage,
             'bash ./scripts/test-release.sh C:/artifacts'
         )
         Invoke-TransientContainer -CreateArguments $smokeArgs
+
+        if (-not $NoCommitCache) {
+            Write-Host "Committing build cache to $CacheImage..."
+            Invoke-Docker -Arguments @(
+                'commit', '--pause=false',
+                '--change', "LABEL io.herominer.build.fingerprint=$Fingerprint",
+                '--change', 'LABEL org.opencontainers.image.source=https://github.com/nelu/herominer',
+                $containerName, $CacheImage
+            )
+            if ($PushCache) {
+                Invoke-Docker -Arguments @('push', $CacheImage)
+            }
+        }
+
+        Invoke-Docker -Arguments @('rm', $containerName)
 
         foreach ($artifact in @('cli.exe', 'run.cmd')) {
             $source = Join-Path $staging.FullName $artifact
@@ -532,26 +541,28 @@ try {
                 [IO.File]::Move($source, $destination)
             }
         }
+        $moved = $true
+
+        $buildElapsed = (Get-Date) - $buildStart
+        Write-Host ("Nuitka artifacts built and extracted in {0:n1} min." -f $buildElapsed.TotalMinutes)
+        Get-FileHash -Algorithm SHA256 -LiteralPath (
+            @('cli.exe', 'run.cmd') | ForEach-Object { Join-Path $releaseDir $_ }
+        ) | ForEach-Object { Write-Host "$($_.Path): $($_.Hash)" }
     }
     finally {
-        if ($staging -and (Test-Path -LiteralPath $staging.FullName)) {
+        if ($moved -and (Test-Path -LiteralPath $staging.FullName)) {
             Remove-Item -LiteralPath $staging.FullName -Recurse -Force
+        }
+        elseif (-not $moved -and (Test-Path -LiteralPath $staging.FullName)) {
+            Write-Warning "Build staging directory retained for inspection: $($staging.FullName)"
         }
     }
 
-    Invoke-Docker -Arguments @('rm', $containerName)
-
-    $buildElapsed = (Get-Date) - $buildStart
-    Write-Host ("Nuitka artifacts built and extracted in {0:n1} min." -f $buildElapsed.TotalMinutes)
-    Get-FileHash -Algorithm SHA256 -LiteralPath (
-        @('cli.exe', 'run.cmd') | ForEach-Object { Join-Path $releaseDir $_ }
-    ) | ForEach-Object { Write-Host "$($_.Path): $($_.Hash)" }
-
     Write-Host ''
     Write-Host 'Done:'
-    Write-Host "  base image : $BaseImage"
-    Write-Host "  tooling    : $ToolingImage"
-    Write-Host "  artifacts  : $releaseDir"
+    Write-Host "  builder   : $BuilderImage"
+    Write-Host "  build-cache: $CacheImage"
+    Write-Host "  artifacts : $releaseDir"
 }
 finally {
     $env:DOCKER_BUILDKIT = $oldBuildKit

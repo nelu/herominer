@@ -4,6 +4,7 @@ import time
 
 from flask_socketio import SocketIO
 from flask import request
+from werkzeug.serving import make_server
 
 from . import WebServer
 from .live_dashboard import LiveDashboard
@@ -19,6 +20,7 @@ class SocketIOWebServer(WebServer):
         self.dashboard = LiveDashboard(self.socketio)
 
         self._stop_event = threading.Event()
+        self._server = None
         self._server_thread = None
         self._recent_logs = deque(maxlen=500)
         self._subscribed = False
@@ -65,16 +67,22 @@ class SocketIOWebServer(WebServer):
     def start(self, threaded=True):
         self._stop_event.clear()
         self.dashboard.closed = False
-        bus.ensure_started()
         if not self._subscribed:
             bus.subscribe("log.", self._on_bus_log)
             bus.subscribe("task.changed", self._on_bus_task_changed)
             bus.subscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = True
 
+        server = make_server(self.host, self.port, self.app, threaded=True)
+        self._server = server
+
         def run_server():
             print(f"Starting Flask-SocketIO server on {self.host}:{self.port}")
-            self.socketio.run(self.app, host=self.host, port=self.port, debug=self.debug, allow_unsafe_werkzeug=True)
+            try:
+                server.serve_forever()
+            except Exception:
+                if not self._stop_event.is_set():
+                    raise
 
         if threaded:
             self._server_thread = threading.Thread(target=run_server, daemon=True)
@@ -92,5 +100,11 @@ class SocketIOWebServer(WebServer):
             bus.unsubscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = False
         task_changed.disconnect(self._on_task_changed)
+        server = getattr(self, "_server", None)
+        if server is not None:
+            server.shutdown()
         if self._server_thread and self._server_thread.is_alive():
             self._server_thread.join(timeout=5)
+        if server is not None:
+            server.server_close()
+            self._server = None
