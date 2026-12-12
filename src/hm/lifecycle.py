@@ -82,25 +82,31 @@ class WebService(_Service):
         super().__init__(**kwargs)
         self._server = server
         self._budget = budget
+        self._server_lock = threading.Lock()
 
     def _start(self) -> None:
-        self._server.start()
+        with self._server_lock:
+            if self._stopped:
+                log.info("web: start skipped; shutdown already requested")
+                return
+            self._server.start()
 
     def _stop(self) -> None:
-        done = threading.Event()
+        with self._server_lock:
+            done = threading.Event()
 
-        def run() -> None:
-            try:
-                self._server.stop()
-            finally:
-                done.set()
+            def run() -> None:
+                try:
+                    self._server.stop()
+                finally:
+                    done.set()
 
-        thread = threading.Thread(target=run, name="hm-web-stop", daemon=True)
-        thread.start()
-        if not done.wait(self._budget):
-            log.warning(
-                "shutdown: web server did not stop within %.1fs", self._budget
-            )
+            thread = threading.Thread(target=run, name="hm-web-stop", daemon=True)
+            thread.start()
+            if not done.wait(self._budget):
+                log.warning(
+                    "shutdown: web server did not stop within %.1fs", self._budget
+                )
 
 
 class JobService(_Service):

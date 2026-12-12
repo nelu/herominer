@@ -156,7 +156,7 @@ def bootstrap(args):
             log.exception(f"bootstrap: exception - {e}")
             r = False
 
-    sys.exit(r and 0 or 1)
+    sys.exit(0 if r else 1)
 
 
 if __name__ == "__main__":

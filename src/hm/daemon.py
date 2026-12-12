@@ -3,9 +3,8 @@ import os
 import signal
 
 from . import state
-from .config.opts import lifecycle_is_oslo
 from .utils.bus import bus, send_control
-from .utils.service import clear_shutdown, request_shutdown, GracefulExit
+from .utils.service import clear_shutdown, request_shutdown
 from .utils.session import status
 from .web.websocket_server import SocketIOWebServer
 from .utils.log import logger
@@ -48,42 +47,14 @@ def _install_signal_handlers():
     signal.signal(signal.SIGTERM, signal_shutdown)
 
 
-def _start_native():
-    from .tasks import scheduler
-
-    _install_signal_handlers()
-
-    clear_shutdown()
-    bus.start(bind_tcp=True, write_endpoint_file=True)
-    _register_bus_rpcs()
-
-    # Start web + Socket.IO server in background
-    web_server().start()
-
-    log.info("Hero Wars automation started.")
-    status().set("started_at")
-
-    try:
-        scheduler.run_scheduled_tasks()
-    except (KeyboardInterrupt, GracefulExit) as err:
-        log.exception(f"start: KeyboardInterrupt/GracefulExit {err}")
-        stop_workers()
-        raise
-    except Exception:
-        stop_workers()
-        raise
-    finally:
-        stop_workers()
-
-    return True
-
-
-def _start_oslo():
+def start():
     global _lifecycle
+    from .config.opts import initialize
     from .lifecycle import Lifecycle
 
     _install_signal_handlers()
 
+    initialize()
     clear_shutdown()
     _register_bus_rpcs()
 
@@ -95,12 +66,6 @@ def _start_oslo():
         return lifecycle.run()
     finally:
         _lifecycle = None
-
-
-def start():
-    if lifecycle_is_oslo():
-        return _start_oslo()
-    return _start_native()
 
 
 def stop_workers():
