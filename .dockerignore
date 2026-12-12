@@ -1,3 +1,6 @@
 *
 !Dockerfile
 !requirements.lock
+!scripts/
+scripts/*
+!scripts/wsh.sh

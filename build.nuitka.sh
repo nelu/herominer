@@ -60,10 +60,12 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') - Building release: cli.exe"
 NUITKA_ARGS=(
   --onefile
   --msvc=latest
+  --assume-yes-for-downloads
   "--include-data-dir=config/default=hm/_defaults"
   "--include-data-dir=src/hm/web/static=hm/web/static"
   "--include-data-dir=src/hm/web/templates=hm/web/templates"
   --noinclude-pytest-mode=nofollow
+  --nofollow-import-to=setuptools
   "--company-name=AutoWeb LTD"
   "--file-version=$APP_VERSION"
   "--product-version=$APP_VERSION"

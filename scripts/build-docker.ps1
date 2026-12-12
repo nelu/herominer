@@ -88,6 +88,7 @@
 param(
     [string]$BuilderImage,
     [string]$CacheImage,
+    [switch]$SkipBuild,
     [string]$AppVersion = '1.0.0',
     [string]$CertPass = $env:CERT_PASS,
     [string]$BuildToolsImage,
@@ -442,6 +443,8 @@ try {
     try {
         $containerName = "herominer-build-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
         $buildCommand = if ($RunTests) { 'bash ./build.nuitka.sh --tests' } else { 'bash ./build.nuitka.sh' }
+        $outVolume = "herominer-out-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
+        Invoke-Docker -Arguments @('volume', 'create', $outVolume) | Out-Null
 
         $createArgs = @('create', '--name', $containerName)
         if ($Isolation) {
@@ -456,7 +459,7 @@ try {
             '--env', 'NUITKA_CACHE_DIR=C:\nuitka-cache',
             '--env', 'RELEASE_DIR=C:/out',
             '--mount', "type=bind,source=$repoRoot,target=C:\app,readonly",
-            '--mount', "type=bind,source=$($staging.FullName),target=C:/out",
+            '--mount', "type=volume,source=$outVolume,target=C:/out",
             $baseImage,
             $buildCommand
         )
@@ -472,8 +475,16 @@ try {
             Write-Host "  docker inspect $containerName"
             Write-Host "  docker diff $containerName"
             Write-Host "  docker rm $containerName"
+            Write-Warning "Build output volume '$outVolume' was retained; remove the container before removing the volume."
             throw "Nuitka build container $($state.Status) (exit $($state.ExitCode))"
         }
+
+        $copyArgs = @(
+            '--mount', "type=volume,source=$outVolume,target=C:/out,readonly",
+            '--mount', "type=bind,source=$($staging.FullName),target=C:\hostout"
+        )
+        if ($Isolation) { $copyArgs = @('--isolation', $Isolation) + $copyArgs }
+        Invoke-TransientContainer -CreateArguments ($copyArgs + @($baseImage, 'cp /c/out/cli.exe /c/out/run*.cmd /c/hostout/ && MSYS_NO_PATHCONV=1 icacls C:/hostout /grant \*S-1-1-0:F /T'))
 
         $cliPath = Join-Path $staging.FullName 'cli.exe'
         $runPath = Join-Path $staging.FullName 'run.cmd'
@@ -526,20 +537,12 @@ try {
         }
 
         Invoke-Docker -Arguments @('rm', $containerName)
+        Invoke-Docker -Arguments @('volume', 'rm', $outVolume) | Out-Null
 
         foreach ($artifact in @('cli.exe', 'run.cmd')) {
             $source = Join-Path $staging.FullName $artifact
             $destination = Join-Path $releaseDir $artifact
-            if ([IO.File]::Exists($destination)) {
-                [IO.File]::Replace(
-                    $source,
-                    $destination,
-                    [System.Management.Automation.Language.NullString]::Value
-                )
-            }
-            else {
-                [IO.File]::Move($source, $destination)
-            }
+            Copy-Item -LiteralPath $source -Destination $destination -Force
         }
         $moved = $true
 
