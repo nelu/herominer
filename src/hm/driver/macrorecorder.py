@@ -2,11 +2,13 @@
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pyperclip
 import re
 
-from .. import playback, settings, state
+from .. import playback, state
+from ..config.opts import CONF
 from .config import write_coords
 from ..utils import session
 from ..utils.events import run_handle_events
@@ -34,7 +36,7 @@ class MacroRecorderDriver:
         with self.recorder_lock:
             if self._playback_token or self.owned_recorders() or self.is_running():
                 raise RuntimeError('Macro Recorder is already in use')
-            self._recorders.append(subprocess.Popen([settings.ACTION_DRIVER_LOCATION]))
+            self._recorders.append(subprocess.Popen([CONF.driver.path]))
 
     def kill_recorder(self, expected):
         with self.recorder_lock:
@@ -53,7 +55,7 @@ class MacroRecorderDriver:
 
     def start(self, action):
         """Start the macro recorder with an action."""
-        return self.play_action(action, timeout=settings.ACTION_DRIVER_PLAY_TIMEOUT)
+        return self.play_action(action, timeout=CONF.driver.play_timeout)
 
     def stop(self):
         log.debug("stop: Closing macro recorder.")
@@ -89,7 +91,7 @@ class MacroRecorderDriver:
         """Check if the process is running based on its executable path."""
         for process in psutil.process_iter(['exe', 'pid']):
             try:
-                if process.info['exe'] and process.info['exe'].lower() == settings.ACTION_DRIVER_LOCATION.lower():
+                if process.info['exe'] and process.info['exe'].lower() == CONF.driver.path.lower():
                     return process
             except psutil.ZombieProcess as e:
                 log.warning(f"is_running: Zombie process found: {e}")
@@ -136,17 +138,17 @@ class MacroRecorderDriver:
 
     def close(self):
         """Close the macro recorder."""
-        r = subprocess.run([f"{settings.ACTION_DRIVER_LOCATION}", "-close"])
+        r = subprocess.run([f"{CONF.driver.path}", "-close"])
         time.sleep(1)
         return r
 
     def play_file(self, filename):
         """Play a macro file."""
-        FILE = os.path.normpath(os.path.join(settings.APP_ACTIONS_DIR, f"{filename}.mrf"))
+        FILE = os.path.normpath(os.path.join(str(Path(CONF.paths.data_dir) / CONF.resolution), f"{filename}.mrf"))
         if not os.path.isfile(FILE):
             raise FileNotFoundError(f"Macro file not found: {FILE}")
 
-        cmd = [f"{settings.ACTION_DRIVER_LOCATION}", "-play", FILE]
+        cmd = [f"{CONF.driver.path}", "-play", FILE]
 
         log.debug(f"playback: {filename} - {cmd}")
 
@@ -227,7 +229,7 @@ class MacroRecorderDriver:
         if self.process is not None:
             self.process.terminate()
             self.process.wait(timeout=5)
-        executable = os.path.normcase(os.path.abspath(settings.ACTION_DRIVER_LOCATION))
+        executable = os.path.normcase(os.path.abspath(CONF.driver.path))
         for proc in psutil.process_iter(['name']):
             if os.path.normcase(proc.info['name'] or '') != os.path.basename(executable):
                 continue

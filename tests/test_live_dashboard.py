@@ -5,18 +5,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from hm import settings
+from hm.config.opts import CONF
 from hm.driver import DriverInterface
 from hm.driver.worker import open_game
 from hm.utils import store
 from hm.utils.bus import bus
 from hm.web.websocket_server import SocketIOWebServer
+from tests.config_helpers import config_overrides
 
 
 class LiveDashboardTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(settings, 'STATE_DB_PATH', root / 'state.db'))
+        self.enterContext(config_overrides(paths__profile_dir=str(root)))
         self.addCleanup(store.reset_connections)
         self.driver = DriverInterface()
         self.enterContext(patch('hm.driver.control.player', self.driver))
@@ -47,7 +48,7 @@ class LiveDashboardTests(unittest.TestCase):
         proc.poll.return_value = None
 
         def launch(argv):
-            self.assertEqual(argv, [settings.ACTION_DRIVER_LOCATION])
+            self.assertEqual(argv, [CONF.driver.path])
             release.wait(2)
             return proc
 
@@ -99,7 +100,7 @@ class LiveDashboardTests(unittest.TestCase):
     def test_browser_opens_game_and_rejects_replaced_session(self):
         browser = Mock()
         open_game(Mock(browser=Mock(return_value=browser)), None)
-        browser.get.assert_called_once_with(settings.APP_GAME_URL)
+        browser.get.assert_called_once_with(CONF.game.url)
 
         original, replacement = Mock(), Mock()
         control = self.server.dashboard.control

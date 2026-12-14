@@ -1,77 +1,133 @@
 from flask import request, jsonify, render_template
 
-from ...driver import JSONConfig
-from ...utils.session import status
+from ...config.runtime import (ConfigRestartRequired, ConfigUnknownOption,
+                               config_manager)
+from ...driver.config import (ConfigNameError, JSONConfig, config_file,
+                              config_names)
+from ...tasks.catalog import validate_config
 from . import config_api
 
 
-@config_api.route("/", methods=["GET"])
+def _target(raw):
+    if not isinstance(raw, str) or not raw.strip():
+        raise ConfigNameError('A configuration name is required')
+    name = raw if raw.endswith('.json') else f'{raw}.json'
+    return config_file(name)
+
+
+def _reject_name(exc):
+    return jsonify({'error': str(exc)}), 400
+
+
+@config_api.route('/', methods=['GET'])
 def list_configs():
-    if 'application/json' in request.headers.get('Accept'):
-        store = status("config_data")
-        all_configs = store.get_all()
-        return jsonify(all_configs)
-    else:
-        # Browser request - return HTML
-        return render_template("list_configs.html")
+    if 'application/json' in request.headers.get('Accept', ''):
+        configs = {}
+        for name in config_names():
+            try:
+                configs[name] = dict(JSONConfig(name))
+            except (ConfigNameError, OSError):
+                continue
+        return jsonify(configs)
+    return render_template('list_configs.html')
 
-@config_api.route("/", methods=["POST"])
+
+@config_api.route('/', methods=['POST'])
 def create_config():
-    data = request.json or {}
-    name = data.get("name")
-    content = data.get("content", {})
+    data = request.get_json(silent=True) or {}
+    try:
+        path = _target(data.get('name'))
+    except ConfigNameError as exc:
+        return _reject_name(exc)
 
-    if not name:
-        return jsonify({"error": "Missing configuration name"}), 400
-    if not name.endswith(".json"):
-        name += ".json"
-
-    store = status("config_data")
-    if store.get(name):
-        return jsonify({"error": f"Configuration '{name}' already exists"}), 409
+    content = data.get('content', {})
+    if not isinstance(content, dict):
+        return jsonify({'error': 'Configuration content must be a JSON object'}), 400
+    try:
+        validate_config(path.name, content)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    if path.exists():
+        return jsonify({'error': f"Configuration '{path.name}' already exists"}), 409
 
     try:
-        cfg = JSONConfig(name)
+        cfg = JSONConfig(path.name)
         cfg.clear()
         cfg.update(content)
         cfg.save()
-        return jsonify({"message": f"Created config '{name}'", "data": dict(cfg)}), 201
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({'message': f"Created config '{path.name}'", 'data': dict(cfg)}), 201
+    except Exception as exc:
+        return jsonify({'error': str(exc)}), 500
 
 
-@config_api.route("/<name>", methods=["GET"])
-def get_config(name):
-    if not name.endswith(".json"):
-        name += ".json"
-    cfg = JSONConfig(name)
-    return jsonify(dict(cfg))
+@config_api.route('/runtime', methods=['GET'])
+def get_runtime_config():
+    return jsonify(config_manager.snapshot())
 
 
-@config_api.route("/<name>", methods=["PUT"])
-def update_config(name):
-    if not name.endswith(".json"):
-        name += ".json"
+@config_api.route('/runtime', methods=['PUT'])
+def update_runtime_config():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict) or 'value' not in data:
+        return jsonify({'error': 'Missing value'}), 400
+    name = data.get('name')
+    if not name:
+        return jsonify({'error': 'Missing configuration name'}), 400
 
     try:
-        cfg = JSONConfig(name)
-        data = request.json or {}
+        result = config_manager.update(data.get('group'), name, data.get('value'), source='web')
+    except ConfigRestartRequired as exc:
+        return jsonify({'error': 'restart_required', 'scope': exc.scope,
+                        'message': str(exc)}), 409
+    except ConfigUnknownOption as exc:
+        return jsonify({'error': str(exc)}), 400
+    except (TypeError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify(result)
+
+
+@config_api.route('/<path:name>', methods=['GET'])
+def get_config(name):
+    try:
+        path = _target(name)
+    except ConfigNameError as exc:
+        return _reject_name(exc)
+    return jsonify(dict(JSONConfig(path.name)))
+
+
+@config_api.route('/<path:name>', methods=['PUT'])
+def update_config(name):
+    try:
+        path = _target(name)
+    except ConfigNameError as exc:
+        return _reject_name(exc)
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Configuration content must be a JSON object'}), 400
+    try:
+        validate_config(path.name, data)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    try:
+        cfg = JSONConfig(path.name)
         cfg.clear()
         cfg.update(data)
         cfg.save()
-        return jsonify({"message": f"{name} updated", "data": dict(cfg)})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({'message': f'{path.name} updated', 'data': dict(cfg)})
+    except Exception as exc:
+        return jsonify({'error': str(exc)}), 500
 
 
-@config_api.route("/<name>", methods=["DELETE"])
+@config_api.route('/<path:name>', methods=['DELETE'])
 def delete_config(name):
-    if not name.endswith(".json"):
-        name += ".json"
-
     try:
-        cfg = JSONConfig(name)
-        cfg.reset()
-        return jsonify({"message": f"{name} cleared"})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        path = _target(name)
+    except ConfigNameError as exc:
+        return _reject_name(exc)
+    try:
+        JSONConfig(path.name).reset()
+        return jsonify({'message': f'{path.name} cleared'})
+    except Exception as exc:
+        return jsonify({'error': str(exc)}), 500

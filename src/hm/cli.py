@@ -3,7 +3,6 @@ import os
 import sys
 from logging import Logger
 from typing import Optional
-from .utils.service import GracefulExit, run_package, import_parseargs
 
 log: Optional[Logger] = None
 
@@ -130,13 +129,16 @@ def main():
 def bootstrap(args):
     global log
 
-    # import args into ENV
-    import_parseargs(args)
+    # Resolve configuration before importing any settings consumer.
+    from .config import load_config, check_settings, config_manager
+    load_config(vars(args))
+    config_manager.start()
 
-    # building settings
-    from . import settings, daemon, result
-    from .utils.log import logger
-    settings.check_settings()
+    from . import daemon, result
+    from .utils.log import logger, configure_logging
+    from .utils.service import GracefulExit, run_package
+    check_settings()
+    configure_logging()
 
     # set logging
     log = logger('cli')

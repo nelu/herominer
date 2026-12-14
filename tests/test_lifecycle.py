@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hm import daemon, lifecycle as lifecycle_mod, settings
+from hm import daemon, lifecycle as lifecycle_mod
+from tests.config_helpers import config_overrides
 from hm.utils import bus as bus_mod
 from hm.utils.bus import send_control
 from hm.utils.service import clear_shutdown
@@ -91,13 +92,12 @@ class ShutdownReplyTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(
-            patch.multiple(
-                settings,
-                PROFILE_DIR=self.root / "profile",
-                BUS_HOST="127.0.0.1",
-                BUS_CTRL_PORT=0,
-                BUS_PUB_PORT=0,
-                BUS_LOG_PORT=0,
+            config_overrides(
+                paths__profile_dir=str(self.root / "profile"),
+                DEFAULT__bus_host="127.0.0.1",
+                DEFAULT__bus_ctrl_port=0,
+                DEFAULT__bus_pub_port=0,
+                DEFAULT__bus_log_port=0,
             )
         )
         bus_mod.bus.reset_for_tests()
@@ -145,13 +145,12 @@ class LifecycleShutdownIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(
-            patch.multiple(
-                settings,
-                PROFILE_DIR=self.root / "profile",
-                BUS_HOST="127.0.0.1",
-                BUS_CTRL_PORT=0,
-                BUS_PUB_PORT=0,
-                BUS_LOG_PORT=0,
+            config_overrides(
+                paths__profile_dir=str(self.root / "profile"),
+                DEFAULT__bus_host="127.0.0.1",
+                DEFAULT__bus_ctrl_port=0,
+                DEFAULT__bus_pub_port=0,
+                DEFAULT__bus_log_port=0,
             )
         )
         bus_mod.bus.reset_for_tests()
@@ -372,12 +371,12 @@ class LifecycleFailureTests(unittest.TestCase):
         with socket.socket() as occupied:
             occupied.bind(('127.0.0.1', 0))
             occupied.listen()
-            with patch.object(settings, 'BUS_CTRL_PORT', occupied.getsockname()[1]):
+            with config_overrides(DEFAULT__bus_ctrl_port=occupied.getsockname()[1]):
                 bus = bus_mod.MessageBus()
                 with self.assertRaises(bus_mod.BusError):
                     bus.start(bind_tcp=True)
                 self.assertTrue(bus.stop())
-        with patch.object(settings, 'BUS_CTRL_PORT', 0):
+        with config_overrides(DEFAULT__bus_ctrl_port=0):
             bus.start(bind_tcp=True)
             self.assertTrue(bus.stop())
 
@@ -392,27 +391,32 @@ class LifecycleFailureTests(unittest.TestCase):
 
     def test_cancelled_async_job_is_not_reported_as_finished(self):
         from hm import jobs
+        from hm.tasks.catalog import TaskSpec
         from hm.utils import store
         release = threading.Event()
         entered = threading.Event()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(settings, 'STATE_DB_PATH', root / 'state.db'))
+        self.enterContext(config_overrides(paths__profile_dir=str(root)))
         self.addCleanup(store.reset_connections)
-        reg = jobs.PeriodicRegistration('blocked', lambda _: False,
-                                        lambda: (entered.set(), release.wait(3)))
-        with patch.object(jobs, 'pop_next_job', side_effect=[('periodic', 'blocked', reg), None]):
-            runner = jobs.AsyncTaskRunner()
-            thread = threading.Thread(target=runner.run)
-            thread.start()
-            try:
-                self.assertTrue(entered.wait(2))
-                runner.stop()
-                thread.join(.1)
-                self.assertTrue(thread.is_alive())
-                self.assertTrue(jobs.is_busy())
-            finally:
-                release.set()
-                thread.join(3)
+
+        def blocked():
+            entered.set()
+            release.wait(3)
+
+        store.ensure_task_schedule('blocked', 3600, time.time() - 1)
+        runner = jobs.JobRunner()
+        runner.register(TaskSpec(name='blocked', function=blocked, interval_seconds=3600))
+        thread = threading.Thread(target=runner.run)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            runner.stop()
+            thread.join(.1)
+            self.assertTrue(thread.is_alive())
+            self.assertTrue(jobs.is_busy())
+        finally:
+            release.set()
+            thread.join(3)
         self.assertFalse(thread.is_alive())
         self.assertFalse(jobs.is_busy())
 

@@ -12,35 +12,33 @@ from xml.etree import ElementTree as ET
 
 from flask import Flask
 
-from hm import playback, result, settings
+from hm import playback, result
+from hm.config.opts import CONF, apply_snapshot, snapshot
 from hm.utils import store
 from hm.web.input import input_api
+from tests.config_helpers import config_overrides
 
 
-def serve_callbacks(root, ready):
+def serve_callbacks(config, ready):
     """Spawned process: exercise the real app registration and local HTTP boundary."""
     from werkzeug.serving import make_server
     from hm.web import WebServer
-    with patch.multiple(settings, INPUT_HTTP_DIR=root/'runs',
-                        APP_DATA_CACHE_DIR=root, APP_ACTIONS_CONFIG_DIR=str(root),
-                        PROFILE_DIR=root/'profile',
-                        STATE_DB_PATH=root/'profile'/'state.db',
-                        JOBS_DB_PATH=root/'profile'/'jobs.db'):
-        with make_server('127.0.0.1', 0, WebServer().app) as server:
-            ready.send(server.server_port)
-            ready.close()
-            server.serve_forever()
+    apply_snapshot(config)
+    with make_server('127.0.0.1', 0, WebServer().app) as server:
+        ready.send(server.server_port)
+        ready.close()
+        server.serve_forever()
 
 
 class CallbackCase(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.multiple(settings, INPUT_HTTP_DIR=self.root / 'runs',
-                                        APP_DATA_CACHE_DIR=self.root, APP_ACTIONS_CONFIG_DIR=str(self.root),
-                                        PROFILE_DIR=self.root / 'profile',
-                                        STATE_DB_PATH=self.root / 'profile' / 'state.db',
-                                        JOBS_DB_PATH=self.root / 'profile' / 'jobs.db',
-                                        ACTION_DRIVER_LOCATION=str(self.root / 'nonexistent-test-player.exe')))
+        self.enterContext(config_overrides(
+            paths__input_http_dir=str(self.root / 'runs'),
+            paths__cache_dir=str(self.root),
+            paths__config_dir=str(self.root),
+            paths__profile_dir=str(self.root / 'profile'),
+            driver__path=str(self.root / 'nonexistent-test-player.exe')))
         store.reset_connections()
         self.addCleanup(store.reset_connections)
         self.app = Flask(__name__)
@@ -105,14 +103,14 @@ class InputHttpTests(CallbackCase):
                 r = self.request(f'{op}?run={token}&call=c&{params}')
                 self.assertIn(r.status_code, (400, 404))
                 self.assertEqual(ET.fromstring(r.data).findtext('ok'), '0')
-        (settings.INPUT_HTTP_DIR/token/'slot-c-1.txt').write_bytes(b'x' * 65537)
+        (Path(CONF.paths.input_http_dir)/token/'slot-c-1.txt').write_bytes(b'x' * 65537)
         self.assertEqual(self.request(f'file?run={token}&call=c&k1=onefile.txt&s1=1').status_code, 413)
         self.assertFalse((self.root/'onefile.txt').exists())
 
     def test_slot_encoding_xpath_and_partial_failure(self):
         token = self.start_run()
         text = 'A&B + 50% <#1> Î©\\n\r\n'
-        (settings.INPUT_HTTP_DIR/token/'slot-finish-1.txt').write_bytes(text.encode('utf-16'))
+        (Path(CONF.paths.input_http_dir)/token/'slot-finish-1.txt').write_bytes(text.encode('utf-16'))
         with patch.object(result, 'action', return_value=0) as fn:
             r = self.request(f'action?run={token}&call=finish&slot=1')
             fn.assert_called_once_with(text)
@@ -138,7 +136,7 @@ class InputDriverTests(CallbackCase):
         ctx = multiprocessing.get_context('spawn')
         reader, writer = ctx.Pipe(duplex=False)
         self.addCleanup(reader.close)
-        server = ctx.Process(target=serve_callbacks, args=(self.root, writer))
+        server = ctx.Process(target=serve_callbacks, args=(snapshot(), writer))
         server.start()
         self.addCleanup(server.join, 5)
         self.addCleanup(server.terminate)
@@ -203,7 +201,7 @@ class InputDriverTests(CallbackCase):
         send('stats', 'set=hero&k1=skins&v1=old', 's1')
         send('stats', 'set=hero&k1=skins&v1=base', 's2')
         text = 'A&B + 50% #1\\n\nÎ©'
-        (settings.INPUT_HTTP_DIR/token/'slot-a-1.txt').write_text(text, encoding='utf-8', newline='')
+        (Path(CONF.paths.input_http_dir)/token/'slot-a-1.txt').write_text(text, encoding='utf-8', newline='')
         send('append', 'set=hero&name=skins&slot=1', 'a')
         send('append', 'set=hero&name=skins&slot=1', 'a')
         self.assertEqual(status('hero').get('skins'), 'base' + text)

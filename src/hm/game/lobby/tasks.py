@@ -1,8 +1,4 @@
-# the import order matters for the order in which the scheduled tasks are being ran for each module
-from . import config
-from .. import shop
-from ...tasks.helper import schedule_from_config
-
-schedule_from_config(config()['tasks'])
-shop.set_tasks()
-
+# Task definitions moved to hm.tasks.catalog, which reads the configuration on
+# demand. This module intentionally has no import-time side effects.
+from . import config  # noqa: F401
+from .. import shop  # noqa: F401

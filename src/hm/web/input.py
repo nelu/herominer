@@ -9,7 +9,8 @@ from xml.etree import ElementTree as ET
 
 from flask import Blueprint, Response, request
 
-from .. import playback, result, settings
+from .. import playback, result
+from ..config.opts import CONF
 from ..utils import store
 from ..playback import CallbackError
 
@@ -69,7 +70,7 @@ def slot_text(directory, call, slot):
 def prepare(op, params, token, call):
     """Consume the entire named schema and validate all values before any effect."""
     p = params.copy()
-    directory = settings.INPUT_HTTP_DIR.resolve() / token
+    directory = Path(CONF.paths.input_http_dir).resolve() / token
 
     def name(key) -> str:
         s = p.pop(key, '')
@@ -95,7 +96,7 @@ def prepare(op, params, token, call):
             field = p.pop(f'k{i}')
             if op == 'file':
                 check(field in FILES)
-                cache = Path(settings.APP_DATA_CACHE_DIR).resolve()
+                cache = Path(CONF.paths.cache_dir).resolve()
                 check((cache / field).resolve().parent == cache)
             else:
                 check(re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', field))
@@ -156,7 +157,7 @@ def callback(operation):
         if operation == 'session':
             check(not p)
             token = playback.claim()
-            return response(xml('session', token=token, directory=settings.INPUT_HTTP_DIR.resolve() / token))
+            return response(xml('session', token=token, directory=Path(CONF.paths.input_http_dir).resolve() / token))
         check(operation in OPERATIONS, 'unknown_operation', 404)
         token, call = p.pop('run', ''), p.pop('call', '')
         check(re.fullmatch(r'[0-9a-f]{48}', token) and re.fullmatch(r'[A-Za-z0-9_-]{1,48}', call))

@@ -6,7 +6,7 @@ from datetime import datetime
 from pytimeparse import parse
 
 from . import store as storage
-from .. import settings
+from ..config.opts import CONF
 from .log import logger
 log = logger(__name__)
 
@@ -34,7 +34,7 @@ def remove_entry(name):
 
 def persist_path(name, directory=None):
     if directory is None:
-        directory = settings.APP_DATA_CACHE_DIR
+        directory = CONF.paths.cache_dir
     return os.path.normpath(os.path.join(directory, name))
 
 
@@ -58,8 +58,9 @@ def read_session_mtime(name):
     return int(time.time() - storage.ttl(name))
 
 
-def remove_file(file, directory=settings.APP_DATA_CACHE_DIR):
+def remove_file(file, directory=None):
     """Removes the file if it exists."""
+    directory = CONF.paths.cache_dir if directory is None else directory
     path = os.path.join(directory, file)
 
     return file and os.path.exists(path) and os.remove(path)  # Delete file

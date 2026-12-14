@@ -2,14 +2,14 @@ import json
 import unittest
 from unittest.mock import patch
 
-from hm import settings
+from hm.config import paths
 from hm.driver import collector
 from hm.game import chat, social
 
 
 class SocialConfigFileTest(unittest.TestCase):
     def setUp(self):
-        path = settings.DEFAULT_CONFIG_DIR / 'social.json'
+        path = paths.DEFAULT_CONFIG_DIR / 'social.json'
         self.config = json.loads(path.read_text(encoding='utf-8'))
 
     def test_packaged_defaults(self):

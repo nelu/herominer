@@ -47,5 +47,31 @@ To test the worker and bundle in an isolated Chromium profile, set `HM_RUN_INTEG
 
 The daemon runs the supervised lifecycle in `hm.lifecycle` on the `oslo.service` threading backend. The lifecycle starts facilities in this order: bus, web, jobs, driver. It stops them in this order: web, jobs, driver, bus.
 
-Each facility stop has a five-second budget. A facility that exceeds it is logged as `shutdown: <facility> did not stop within 5.0s` and the remaining facilities still stop, so the process can exit even when the browser is wedged. The shutdown RPC sets an event and returns `{"stopping": true}`; the bus is stopped last, after the reply has been written. Ctrl+C and console close request the same stop path.
+One monotonic **ten-second total budget** starts at the first shutdown request.
+Each facility has a two-second wait cap within that remaining budget; a blocked
+facility cannot consume a new full timeout for every subsequent stage. The
+watchdog reserves the final second for Windows process termination and
+forces exit at 9.0 seconds if cleanup remains incomplete.
 
+Clean requested shutdown exits `0`. Startup/service failures are nonzero;
+deadline exhaustion and forced process exit use `2`. A blocked facility is logged
+as `shutdown: <facility> blocked; elapsed=... remaining=...`. Only processes owned
+by the daemon are eligible for driver cleanup. Emergency reaping bypasses the
+driver locks that may be wedged.
+
+The shutdown RPC sets the shared event and returns `{"stopping": true}`. The
+updated ZeroMQ client confirms receipt on the same connection before the bus
+closes and removes its endpoint file. Legacy clients retain a bounded transport
+drain. SIGINT/SIGTERM and Ctrl+C request the same shutdown path; Windows console
+close is not asserted to be equivalent to a Python signal.
+
+Startup is guarded against re-entry. Readiness failures stop dependent startup
+and clean up the partially started services. Clean restart creates a new
+lifecycle and web server. Cancelling an asyncio job does not terminate its native
+executor thread: the service waits for actual executor completion, with the
+process watchdog as the final bound.
+
+The lifecycle accepts an injected policy and a nonblocking timeout-report hook
+for the configuration, budget and diagnostics migrations. See
+`docs/migration/app/step-1-migration.md` for source/packaged acceptance commands
+and the adoption-gate evidence.

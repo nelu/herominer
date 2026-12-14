@@ -43,7 +43,7 @@ def _install_signal_handlers():
 
 def start():
     global _lifecycle
-    from .config.opts import initialize
+    from .config.opts import is_initialized, load_config
     from .lifecycle import Lifecycle
 
     with _lifecycle_lock:
@@ -54,7 +54,8 @@ def start():
     previous = {}
     try:
         previous = _install_signal_handlers()
-        initialize()
+        if not is_initialized():
+            load_config({})
         clear_shutdown()
         _register_bus_rpcs()
         lifecycle.start()

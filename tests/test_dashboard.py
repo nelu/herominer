@@ -5,8 +5,10 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from hm import playback, settings
+from hm import playback
+from hm.config.opts import CONF
 from hm.utils import store
+from tests.config_helpers import config_overrides
 from hm.web import WebServer
 
 
@@ -14,7 +16,8 @@ class DashboardTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.db_path = root / 'profile' / 'state.db'
-        self.enterContext(patch.multiple(settings, STATE_DB_PATH=self.db_path, INPUT_HTTP_DIR=root / 'runs'))
+        self.enterContext(config_overrides(paths__profile_dir=str(self.db_path.parent),
+                                          paths__input_http_dir=str(root / 'runs')))
         self.addCleanup(store.reset_connections)
         self.client = WebServer().app.test_client()
 
@@ -70,6 +73,26 @@ class DashboardTests(unittest.TestCase):
         store.conn().execute('insert into hash_meta values (?, ?)', ('menu', time.time() - 1))
         self.assertIsNone(self.snapshot().get_json()['menu']['mail'])
         self.assertIsNotNone(store.conn().execute("select 1 from hash_field where name='menu'").fetchone())
+
+    def test_runtime_config_endpoint_updates_hot_option(self):
+        old = CONF.game.url
+        self.addCleanup(lambda: CONF.set_override('url', old, group='game'))
+
+        response = self.client.put('/configuration/runtime', json={
+            'group': 'game', 'name': 'url', 'value': 'https://web.example/',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(CONF.game.url, 'https://web.example/')
+        self.assertEqual(response.get_json()['changes'][0]['name'], 'url')
+
+    def test_runtime_config_endpoint_rejects_restart_required(self):
+        response = self.client.put('/configuration/runtime', json={
+            'group': 'paths', 'name': 'data_dir', 'value': 'elsewhere',
+        })
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.get_json()['scope'], 'app')
 
     def test_invalid_database_reports_unavailable(self):
         self.db_path.parent.mkdir()

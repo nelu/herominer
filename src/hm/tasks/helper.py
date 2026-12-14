@@ -7,6 +7,7 @@ from .. import jobs
 from ..utils.service import run_package, GracefulExit
 from ..utils import session, store
 from ..utils.log import logger
+from .catalog import TaskSpec, spec_from_config, within_window
 
 log = logger(__name__)
 
@@ -21,28 +22,11 @@ def get_configured_tasks():
 
 def has_ran(task_name, outside_timeframe):
     interval = int(outside_timeframe) if isinstance(outside_timeframe, int) else parse(outside_timeframe)
+    if interval is None:
+        return False
     lr = get_last_run(task_name)
     offset = 10  # trigger 10 seconds earlier; 1s should be sufficient for the task last run to get updated
     return lr and (datetime.now() - lr).total_seconds() + offset <= interval
-
-
-def within_window(config, now=None):
-    now = now or datetime.now()
-    current_time = now.time()
-
-    before = config.get("before")
-    if before:
-        before_limit = datetime.strptime(before, "%H:%M:%S").time()
-        if current_time >= before_limit:
-            return False
-
-    after = config.get("after")
-    if after:
-        after_limit = datetime.strptime(after, "%H:%M:%S").time()
-        if current_time < after_limit:
-            return False
-
-    return True
 
 
 def _next_at_run(at, now=None):
@@ -54,117 +38,100 @@ def _next_at_run(at, now=None):
 
 
 def schedule_task(task_name, config):
-    """Registers a task with Huey and stores its persisted schedule."""
+    """Add or update one task from a configuration mapping."""
     if not config:
         return None
 
     config = dict(config)
-    function = config.get("function", task_name)
-    config["function"] = function
+    config.setdefault("function", task_name)
 
     with CONFIG_LOCK:
         CONFIG[task_name] = config
 
-    interval = config.get("interval")
-    at = config.get("at")
-    once = bool(config.get("once"))
-
-    if not interval and not at:
+    spec = spec_from_config(task_name, config)
+    if spec is None:
         log.warning(f"schedule_task: {task_name} - missing interval/at")
         return None
 
-    interval_seconds = int(parse(interval)) if interval else 86400
-
-    if once and not interval:
-        jobs.submit_once(task_name, function if isinstance(function, str) else None,
-                         config.get("args", []))
-        return None
-
-    next_run = None
-    if at and not interval:
-        next_run = _next_at_run(at)
-
-    store.ensure_task_schedule(task_name, interval_seconds, next_run)
-
-    def validate(now):
-        with CONFIG_LOCK:
-            conf = CONFIG.get(task_name)
-        if not conf or not within_window(conf, now):
-            return False
-        return store.reserve_due_task(task_name, now.timestamp())
-
-    def run():
-        return execute_task(task_name)
-
-    jobs.register_periodic(task_name, validate, run)
-
-    if once:
-        jobs.submit_once(task_name, function if isinstance(function, str) else None,
-                         config.get("args", []))
-        jobs.unregister_periodic(task_name)
-
+    jobs.register(spec)
     return task_name
 
 
-def schedule_from_config(tasks_config):
-    tasks = {}
-    for task_name, conf in tasks_config.items():
-        conf = dict(conf)
-        conf['function'] = conf.get('function', f"{task_name}")
-        tasks[f"{task_name}"] = conf
-
-    return schedule_tasks(tasks)
+def register_spec(spec: TaskSpec) -> None:
+    with CONFIG_LOCK:
+        CONFIG[spec.name] = _spec_config(spec)
+    jobs.register(spec)
 
 
-def schedule_tasks(configuration):
-    """Schedules all tasks dynamically based on defined intervals."""
-    results = []
-    for task_name in configuration:
-        results.append(schedule_task(task_name, configuration[task_name]))
-    return results
+def _spec_config(spec: TaskSpec) -> dict:
+    return {
+        "function": spec.function,
+        "args": list(spec.args),
+        "interval": spec.interval_seconds,
+        "at": spec.at,
+        "before": spec.before,
+        "after": spec.after,
+        "once": spec.once,
+        "tags": list(spec.tags),
+    }
+
+
+def set_catalog(specs) -> None:
+    """Replace the configured-task view with the current catalog."""
+    entries = {spec.name: _spec_config(spec) for spec in specs}
+    with CONFIG_LOCK:
+        CONFIG.clear()
+        CONFIG.update(entries)
 
 
 def execute_task(task_name):
-    now = datetime.now()
     with CONFIG_LOCK:
         task_config = CONFIG.get(task_name)
     if not task_config:
         log.warning(f"execute_task: {task_name} - not configured")
         return False
 
-    if not within_window(task_config, now):
-        log.debug(f"execute_task: {task_name} - skipped outside time window")
+    spec = spec_from_config(task_name, task_config)
+    if spec is None:
+        log.warning(f"execute_task: {task_name} - missing interval/at")
         return False
 
-    interval = parse(task_config.get("interval")) or 86400
-    schedule = store.get_task_schedule(task_name) or {}
+    return execute_spec(spec)
+
+
+def execute_spec(spec: TaskSpec):
+    now = datetime.now()
+
+    if not within_window(spec, now):
+        log.debug(f"execute_task: {spec.name} - skipped outside time window")
+        return False
+
+    interval_seconds = spec.interval_seconds or 86400
+    schedule = store.get_task_schedule(spec.name) or {}
     next_run = schedule.get("next_run")
 
-    if has_ran(task_name, interval):
-        log.debug(f"execute_task: {task_name} - skipping (already ran)")
+    if has_ran(spec.name, interval_seconds):
+        log.debug(f"execute_task: {spec.name} - skipping (already ran)")
         return None
 
-    log.info(f"execute_task: {task_name}")
-    args = task_config.get("args", [])
+    log.info(f"execute_task: {spec.name}")
 
-    update_run_stats(task_name, now, next_run)
-    tag_checks = parse_tag_actions(task_config.get("tags", []))
+    update_run_stats(spec.name, now, next_run, interval_seconds=interval_seconds,
+                     once=spec.once, function=spec.function)
+    tag_checks = parse_tag_actions(spec.tags)
 
     r = (tag_checks is not False
          and run_package({
-                'function': task_config["function"],
-                'args': args
+                'function': spec.function,
+                'args': list(spec.args)
             }, log))
 
-    update_run_stats(task_name, now, next_run, task_result=r)
+    update_run_stats(spec.name, now, next_run, task_result=r,
+                     interval_seconds=interval_seconds, once=spec.once,
+                     function=spec.function)
 
     duration = (datetime.now() - now).total_seconds()
-    log.debug(f"execute_task: {task_name} - result: {r}. Duration: {duration}s.")
-
-    if task_config.get("once"):
-        log.info(f"execute_task: {task_name}: removing one-time task.")
-        jobs.unregister_periodic(task_name)
-        store.remove_task_schedule(task_name)
+    log.debug(f"execute_task: {spec.name} - result: {r}. Duration: {duration}s.")
 
     return r
 
@@ -232,8 +199,7 @@ def set_task_config(task_name, config):
 def remove_task(task_name):
     with CONFIG_LOCK:
         CONFIG.pop(task_name, None)
-    jobs.unregister_periodic(task_name)
-    store.remove_task_schedule(task_name)
+    jobs.remove(task_name)
 
 
 def get_last_run(task_name):
@@ -242,14 +208,23 @@ def get_last_run(task_name):
     return last_run and datetime.strptime(last_run['task_start'], "%Y-%m-%d %H:%M:%S")
 
 
-def update_run_stats(task_name, task_start, next_run=None, task_result=None):
+def update_run_stats(task_name, task_start, next_run=None, task_result=None, *,
+                     interval_seconds=None, once=None, function=None):
     with CONFIG_LOCK:
         config = CONFIG.get(task_name, {})
-    interval = parse(config.get("interval")) if config.get("interval") else 1
+
+    if interval_seconds is None:
+        interval = config.get("interval")
+        interval_seconds = int(interval) if isinstance(interval, (int, float)) else (parse(interval) if interval else 1)
+    if once is None:
+        once = config.get("once")
+    if function is None:
+        function = config.get("function", task_name)
+
     value = {
-        "once": config.get("once"),
-        "function": str(config.get("function", task_name)),
-        "interval_seconds": interval,
+        "once": once,
+        "function": str(function),
+        "interval_seconds": interval_seconds,
         "task_start": task_start.strftime('%Y-%m-%d %H:%M:%S'),
         "task_nextrun": (datetime.fromtimestamp(next_run).strftime('%Y-%m-%d %H:%M:%S')
                          if next_run else None),

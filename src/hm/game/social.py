@@ -1,8 +1,9 @@
 import glob
 import os
+from pathlib import Path
 from uuid import uuid4
 from urllib.parse import urlparse
-from .. import settings
+from ..config.opts import CONF
 from ..driver import player as driver, JSONConfig
 from ..utils import session
 from . import close_game
@@ -75,7 +76,7 @@ def find_most_recent_file_with_prefix(directory, prefix):
 
 
 def open_link(url):
-    session.persist("social-bonus-url.txt", f"--start-maximized \"{url}\"", settings.APP_SOCIAL_DIR)
+    session.persist("social-bonus-url.txt", f"--start-maximized \"{url}\"", str(Path(CONF.paths.share_dir) / 'social'))
     r = driver.start("social/open-bonus-link")
     driver.close_browser()
 
@@ -95,7 +96,7 @@ def parse_urls(lines):
 
 
 def open_latest_links():
-    latest_file = find_most_recent_file_with_prefix(settings.APP_SOCIAL_DIR, "latest-links-")
+    latest_file = find_most_recent_file_with_prefix(str(Path(CONF.paths.share_dir) / 'social'), "latest-links-")
     log.info(f"open_latest_links: {latest_file}")
 
     if not latest_file:
@@ -131,7 +132,7 @@ def delete_valid_bonus_links():
 
 def remove_file(name):
     log.info(f"remove_file: {name}")
-    return session.remove_file(name, settings.APP_SOCIAL_DIR)
+    return session.remove_file(name, str(Path(CONF.paths.share_dir) / 'social'))
 
 
 def check_bonus_links():
@@ -146,7 +147,7 @@ def check_bonus_links():
                                url=page_url, config=collector_conf)
         if links:
             # Preserve the pending-file handoff to open_latest_links/chat.
-            session.persist(f'latest-links-{uuid4().hex}.txt', '\n'.join(links), settings.APP_SOCIAL_DIR)
+            session.persist(f'latest-links-{uuid4().hex}.txt', '\n'.join(links), str(Path(CONF.paths.share_dir) / 'social'))
         has_new = bool(links)
     finally:
         driver.stop_chromium()  # Release the profile before launching playback.

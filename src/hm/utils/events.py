@@ -179,7 +179,8 @@ def publish_event(event_type: str, data: Any) -> int:
     _notify_waiters(event_type, data)
 
     envelope = {"id": event_id, "pid": os.getpid(), "type": event_type, "data": data}
-    child_ep = os.environ.get("HM_BUS_INGEST_ENDPOINT")
+    from ..config.opts import CONF
+    child_ep = CONF.logging.ingest_endpoint
     if child_ep:
         try:
             import zmq

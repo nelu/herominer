@@ -15,11 +15,6 @@ SHUTDOWN_EVENT = threading.Event()
 class GracefulExit(Exception):
     pass
 
-def import_parseargs(args):
-    for key, value in vars(args).items():
-        if value is not None:
-            os.environ["HM_" + key.upper()] = str(value)
-
 def parse_call_function(call_function):
     """
     Dynamically parse a dotted path like 'a.b.c.d.e' into:

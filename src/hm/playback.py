@@ -12,7 +12,7 @@ from typing import Any
 
 import zmq
 
-from . import settings
+from .config.opts import CONF
 from .utils.bus import bus
 
 
@@ -46,7 +46,7 @@ class PlaybackCoordinator:
 
     @staticmethod
     def _root_key() -> Path:
-        return Path(settings.INPUT_HTTP_DIR).resolve()
+        return Path(CONF.paths.input_http_dir).resolve()
 
     def _endpoint_file(self, root: Path | None = None) -> Path:
         return (root or self._root_key()) / "playback.endpoint"
@@ -63,7 +63,7 @@ class PlaybackCoordinator:
                     sock = ctx.socket(zmq.REP)
                     sock.setsockopt(zmq.LINGER, 0)
                     sock.setsockopt(zmq.RCVTIMEO, 200)
-                    sock.bind(f"tcp://{settings.BUS_HOST}:0")
+                    sock.bind(f"tcp://{CONF['bus_host']}:0")
                     addr_box.append(sock.getsockopt_string(zmq.LAST_ENDPOINT))
                     ready.set()
                     try:

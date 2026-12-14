@@ -163,9 +163,12 @@ def _command(client, action, driver='chromium'):
 
 
 def managed():
-    from hm import settings
+    from hm.config.opts import load_config, driver_conf
     from hm.driver import player
     from hm.web.websocket_server import SocketIOWebServer
+
+    load_config({})
+    settings = driver_conf()
 
     server = SocketIOWebServer()
     clients = []
@@ -185,11 +188,11 @@ def managed():
 
         process = player.owned_browser()
         assert process is not None, 'No managed browser process was found'
-        binary = Path(settings.SELENIUM_DRIVER['binary_location']).resolve()
+        binary = Path(settings['binary_location']).resolve()
         assert os.path.normcase(str(Path(process.exe()).resolve())) == os.path.normcase(str(binary)), (
             f'Unexpected browser executable: {process.exe()}'
         )
-        profile = Path(settings.SELENIUM_DRIVER['user_data_dir']).resolve()
+        profile = Path(settings['user_data_dir']).resolve()
         assert any(str(profile) in arg for arg in process.cmdline()), (
             f'Browser did not use the integration profile: {process.cmdline()}'
         )
@@ -228,12 +231,14 @@ def managed():
 
 
 def unmanaged():
-    from hm import settings
+    from hm.config.opts import load_config, driver_conf
     from hm.web.websocket_server import SocketIOWebServer
 
+    load_config({})
+    settings = driver_conf()
     root = integration_root()
-    binary = Path(settings.SELENIUM_DRIVER['binary_location'])
-    profile = Path(settings.SELENIUM_DRIVER['user_data_dir'])
+    binary = Path(settings['binary_location'])
+    profile = Path(settings['user_data_dir'])
     profile.mkdir(parents=True, exist_ok=True)
     subprocess.Popen(
         [

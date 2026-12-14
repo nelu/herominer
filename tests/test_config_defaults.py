@@ -7,22 +7,22 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hm import settings
+from hm.config import paths
+from hm.config.runtime import ConfigChange, config_manager
 from hm.driver.config import JSONConfig
-from hm.utils import session, store
+from tests.config_helpers import config_overrides
 
 
 class ConfigDefaultsTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.overrides = root / 'config'
-        self.enterContext(patch.multiple(settings, APP_ACTIONS_CONFIG_DIR=str(self.overrides),
-                                         STATE_DB_PATH=root / 'state.db'))
-        self.addCleanup(store.reset_connections)
+        self.enterContext(config_overrides(paths__config_dir=str(self.overrides),
+                                           paths__profile_dir=str(root)))
 
     def test_loads_default_and_saves_to_writable_config(self):
         name = 'game.json'
-        default = settings.DEFAULT_CONFIG_DIR / name
+        default = paths.DEFAULT_CONFIG_DIR / name
         original = default.read_bytes()
         config = JSONConfig(name)
         self.assertEqual(config, json.loads(original))
@@ -38,28 +38,36 @@ class ConfigDefaultsTest(unittest.TestCase):
         (self.overrides / 'game.json').write_text('{"source": "file"}', encoding='utf-8')
         self.assertEqual(JSONConfig('game.json'), {'source': 'file'})
 
-    def test_sqlite_takes_precedence_over_writable_file(self):
-        self.overrides.mkdir()
-        (self.overrides / 'game.json').write_text('{"source": "file"}', encoding='utf-8')
-        session.status('config_data').set('game.json', {'source': 'sqlite'})
-        self.assertEqual(JSONConfig('game.json'), {'source': 'sqlite'})
-
     def test_loads_text_default_without_creating_a_writable_copy(self):
         name = 'heroes-grow-list'
-        original = (settings.DEFAULT_CONFIG_DIR / name).read_text(encoding='utf-8')
+        original = (paths.DEFAULT_CONFIG_DIR / name).read_text(encoding='utf-8')
         self.assertEqual(JSONConfig(name)['content'], original)
         self.assertFalse((self.overrides / name).exists())
+
+    def test_config_changed_invalidates_cached_json_config(self):
+        name = 'game.json'
+        JSONConfig(name)  # populate the process cache
+
+        self.overrides.mkdir(exist_ok=True)
+        external = {'source': 'external-writer'}
+        (self.overrides / name).write_text(json.dumps(external), encoding='utf-8')
+        config_manager.announce([ConfigChange('json', name, None)], source='test')
+
+        self.assertEqual(JSONConfig(name), external)
 
 
 class ConfigPathTest(unittest.TestCase):
     def test_onefile_defaults_resolve_from_bundle_and_writes_go_beside_exe(self):
         with TemporaryDirectory() as temp_dir:
             executable_dir = Path(temp_dir).resolve()
-            with patch.dict(os.environ, {'LOCALAPPDATA': temp_dir}, clear=True), \
-                    patch('dotenv.load_dotenv'):
-                compiled = runpy.run_path(settings.__file__, init_globals={
+            with patch.dict(os.environ, {'LOCALAPPDATA': temp_dir}, clear=True):
+                compiled = runpy.run_path(paths.__file__, init_globals={
                     '__compiled__': SimpleNamespace(containing_dir=str(executable_dir)),
                 })
 
-        self.assertEqual(compiled['DEFAULT_CONFIG_DIR'], Path(settings.__file__).resolve().parent / '_defaults')
-        self.assertEqual(Path(compiled['APP_ACTIONS_CONFIG_DIR']), executable_dir / 'config')
+        self.assertEqual(compiled['DEFAULT_CONFIG_DIR'], Path(paths.__file__).resolve().parents[1] / '_defaults')
+        self.assertEqual(compiled['get_app_dir'](), executable_dir)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -2,6 +2,10 @@
 
 {% block title %}Scheduled Tasks{% endblock %}
 
+{% block refresh_controls %}
+<div class="col-auto" id="tasks-connection" role="status">Connecting…</div>
+{% endblock %}
+
 {% block custom_styles %}
 <style>
     .task-card {
@@ -71,13 +75,15 @@
         <div class="row mb-4">
             <div class="col">
                 <h1>Scheduled Tasks</h1>
-                <p class="lead">Manage and monitor your scheduled automation tasks</p>
+                <p class="lead">Monitor the jobs defined in the configuration files</p>
             </div>
+            {#
             <div class="col-auto">
                 <button class="btn btn-success" id="createTaskBtn">
                     <i class="bi bi-plus-circle"></i> New Task
                 </button>
             </div>
+            #}
         </div>
         <div class="card mb-4">
             <div class="card-header bg-light d-flex justify-content-between align-items-center">
@@ -102,20 +108,21 @@
                             <th class="sortable">Result</th>
                             <th>Start</th>
                             <th>Before</th>
-                            <th>Type</th>
+                            <th>Source</th>
                             <th>Args</th>
                             <th>Actions</th>
                         </tr>
                         </thead>
                         <tbody id="taskTableBody">
                         <tr>
-                            <td class="text-center" colspan="7">Loading tasks...</td>
+                            <td class="text-center" colspan="11">Loading tasks...</td>
                         </tr>
                         </tbody>
                     </table>
                 </div>
             </div>
         </div>
+        {#
         <!-- Create Task Modal -->
         <div aria-hidden="true" aria-labelledby="createTaskModalLabel" class="modal fade" id="createTaskModal"
              tabindex="-1">
@@ -155,6 +162,7 @@
                 </form>
             </div>
         </div>
+        #}
         <!-- Task Detail Modal -->
         <div aria-hidden="true" class="modal fade" id="taskDetailModal" tabindex="-1">
             <div class="modal-dialog modal-lg">
@@ -189,6 +197,10 @@
                         <tr>
                             <th>Interval</th>
                             <td id="task-interval"></td>
+                        </tr>
+                        <tr>
+                            <th>Source</th>
+                            <td id="task-source"></td>
                         </tr>
                     </table>
                 </div>
@@ -241,7 +253,7 @@
                 <td class="task-result"></td>
                 <td class="task-start"></td>
                 <td class="task-before"></td>
-                <td class="task-type"></td>
+                <td class="task-source"></td>
                 <td class="task-args"></td>
                 <td class="text-nowrap">
                     <div aria-label="Task Actions" class="btn-group btn-group-sm" role="group">
@@ -249,6 +261,7 @@
                                 title="View Details">
                             <i class="bi bi-eye"></i>
                         </button>
+                        {#
                         <button class="btn btn-warning edit-btn" data-bs-toggle="tooltip" data-task-id=""
                                 title="Edit Task">
                             <i class="bi bi-pencil"></i>
@@ -257,6 +270,7 @@
                                 title="Delete Task">
                             <i class="bi bi-trash"></i>
                         </button>
+                        #}
                     </div>
                 </td>
             </tr>
@@ -269,10 +283,17 @@
 {% block body_scripts %}
 <script src="/static/js/tasks.js"></script>
 <script>
-    refreshFunction = loadTasks;
     $(document).ready(() => {
         $('#mainTabsContent').prepend(renderLogWidget({containerId: 'logs-container'}));
-        loadTasks();
+        const socket = liveSocket();
+        const subscribe = () => socket.emit('tasks_subscribe');
+        socket.on('tasks_snapshot', data => {
+            renderTasks(data);
+            $('#tasks-connection').text('Live');
+        });
+        socket.on('connect', subscribe);
+        socket.on('disconnect', () => $('#tasks-connection').text('Disconnected · reconnecting…'));
+        if (socket.connected) subscribe();
     });
 </script>
 {% endblock %}

@@ -20,7 +20,7 @@ from uuid import uuid4
 import zmq
 import zmq.asyncio
 
-from .. import settings
+from ..config.opts import CONF
 
 INPROC_INGEST = "inproc://hm.bus.ingest"
 INPROC_PUB = "inproc://hm.bus.pub"
@@ -187,12 +187,12 @@ class MessageBus:
             pub.setsockopt(zmq.SNDHWM, 10000)
             pub.bind(INPROC_PUB)
             if bind_tcp:
-                host = settings.BUS_HOST
-                ingest.bind(f"tcp://{host}:{settings.BUS_LOG_PORT}")
-                pub.bind(f"tcp://{host}:{settings.BUS_PUB_PORT}")
+                host = CONF['bus_host']
+                ingest.bind(f"tcp://{host}:{CONF['bus_log_port']}")
+                pub.bind(f"tcp://{host}:{CONF['bus_pub_port']}")
                 ctrl = actx.socket(zmq.ROUTER)
                 ctrl.setsockopt(zmq.LINGER, 0)
-                ctrl.bind(f"tcp://{host}:{settings.BUS_CTRL_PORT}")
+                ctrl.bind(f"tcp://{host}:{CONF['bus_ctrl_port']}")
                 self._ingest_endpoint = self._extract_tcp_endpoint(ingest, host)
                 self._pub_endpoint = self._extract_tcp_endpoint(pub, host)
                 self._ctrl_endpoint = self._extract_tcp_endpoint(ctrl, host)
@@ -240,7 +240,7 @@ class MessageBus:
         return f"tcp://{host}:0"
 
     def _endpoint_path(self) -> Path:
-        return Path(settings.PROFILE_DIR) / "bus.json"
+        return Path(CONF.paths.profile_dir) / "bus.json"
 
     def _write_endpoint_file(self) -> None:
         path = self._endpoint_path()
@@ -479,7 +479,7 @@ bus = MessageBus()
 
 
 def read_daemon_endpoints() -> dict[str, Any] | None:
-    path = Path(settings.PROFILE_DIR) / "bus.json"
+    path = Path(CONF.paths.profile_dir) / "bus.json"
     if not path.is_file():
         return None
     try:

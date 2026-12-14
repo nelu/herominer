@@ -11,7 +11,9 @@ import win32gui
 import win32process
 from uuid import uuid4
 
-from .. import settings
+from ..config import driver_conf
+from ..config.opts import CONF
+from ..config.runtime import config_manager
 from .macrorecorder import MacroRecorderDriver
 from .config import JSONConfig
 from .chromedriver import resolve_driver_settings
@@ -90,7 +92,8 @@ class SeleniumSession:
         return self.selenium
 
     @staticmethod
-    def get_selenium(conf=settings.SELENIUM_DRIVER):
+    def get_selenium(conf=None):
+        conf = driver_conf() if conf is None else conf
         resolved = resolve_driver_settings(conf)
 
         options = ChromeOptions()
@@ -163,6 +166,14 @@ class BrowserClient:
         self._requests = threading.RLock()
         self._lifecycle = threading.RLock()
         self._commands = self._stop_event = self._browser_identity = None
+        self._worker_revision = -1
+        self._config_stale = False
+        config_manager.subscribe(self._on_config_change)
+
+    def _on_config_change(self, restart=None, **_kwargs):
+        if restart == 'worker':
+            with self._lifecycle:
+                self._config_stale = True
 
     def _close_worker_channel(self):
         if self._commands is not None:
@@ -181,15 +192,19 @@ class BrowserClient:
         self._close_worker_channel()
         from .worker import run_worker
         ingest_ep = bus.endpoints.get("ingest")
+        pub_ep = bus.endpoints.get("pub")
+        config = config_manager.snapshot()
         child, self._commands = Pipe()
         self._stop_event = Event()
         self._browser_identity = Array('d', 4)
         self.selenium_worker = Process(
             target=run_worker,
-            args=(child, self._stop_event, self._browser_identity, ingest_ep),
+            args=(child, self._stop_event, self._browser_identity, ingest_ep,
+                  config['values'], config['revision'], pub_ep),
         )
         try:
             self.selenium_worker.start()
+            self._worker_revision = config['revision']
         except Exception:
             self.selenium_worker = None
             self._close_worker_channel()
@@ -203,6 +218,9 @@ class BrowserClient:
             with self._lifecycle:
                 if self.selenium_worker and not self.selenium_worker.is_alive():
                     self.stop_chromium()
+                if self._config_stale:
+                    self.stop_chromium()
+                    self._config_stale = False
                 if self.selenium_worker is None:
                     self._spawn_worker()
                 worker, stopped = self.selenium_worker, self._stop_event
@@ -211,6 +229,7 @@ class BrowserClient:
             request_id = uuid4().hex
             deadline = time.monotonic() + timeout
             try:
+                self._sync_worker_config(channel)
                 channel.send({'id': request_id, 'command': command, 'args': args})
                 while not stopped.is_set():
                     remaining = deadline - time.monotonic()
@@ -218,6 +237,9 @@ class BrowserClient:
                         raise TimeoutError(f'{command}: Selenium worker timed out')
                     if channel.poll(min(.2, remaining)):
                         reply = channel.recv()
+                        if isinstance(reply, dict) and reply.get('type'):
+                            self._handle_worker_control(reply, channel)
+                            continue
                         if reply['id'] != request_id:
                             raise ConnectionError('Mismatched Selenium response')
                         if not reply['ok']:
@@ -233,6 +255,32 @@ class BrowserClient:
                 with self._lifecycle:
                     if self.selenium_worker is None:
                         self._close_worker_channel()
+
+    def _sync_worker_config(self, channel):
+        revision = config_manager.revision
+        if revision <= self._worker_revision:
+            return
+        payload = {
+            'revision': revision,
+            'source': 'parent',
+            'changes': [],
+            'hot': config_manager.hot_changes(),
+        }
+        try:
+            channel.send({'type': 'config_update', 'payload': payload})
+        except (OSError, EOFError):
+            pass
+
+    def _handle_worker_control(self, message, channel):
+        kind = message.get('type')
+        revision = message.get('revision')
+        if kind == 'config_ready':
+            if isinstance(revision, int) and revision > self._worker_revision:
+                self._worker_revision = revision
+            self._sync_worker_config(channel)
+        elif kind == 'config_applied':
+            if isinstance(revision, int) and revision > self._worker_revision:
+                self._worker_revision = revision
 
     def owned_browser(self):
         return owned_process(self._browser_identity, 0)

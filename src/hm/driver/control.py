@@ -5,7 +5,8 @@ import threading
 import psutil
 
 from . import player
-from .. import settings
+from ..config import driver_conf
+from ..config.opts import CONF
 
 
 def detected(executable):
@@ -37,10 +38,10 @@ class DriverControl:
         if name == 'chromium':
             if player.owned_browser():
                 return 'running'
-            return detected(settings.SELENIUM_DRIVER['binary_location'])
+            return detected(driver_conf()['binary_location'])
         if player.owned_recorders():
             return 'running'
-        return detected(settings.ACTION_DRIVER_LOCATION)
+        return detected(CONF.driver.path)
 
     def snapshot(self):
         with self.lock:

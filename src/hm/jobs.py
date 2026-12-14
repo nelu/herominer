@@ -1,16 +1,25 @@
-"""In-process asyncio + ZeroMQ task queue and Blinker/bus notifications (replaces SqliteHuey)."""
+"""APScheduler-backed task runner with Blinker/ZeroMQ change notifications.
+
+One :class:`JobRunner` owns a single-worker APScheduler instance and the live
+task catalog.  The catalog is reconciled from configuration, so edits made
+through ``/configuration`` add, update or remove jobs without a restart.
+"""
 from __future__ import annotations
 
-import asyncio
-from collections import deque
-from dataclasses import dataclass
-from datetime import datetime
 import threading
-import time
-from typing import Any, Callable
+import uuid
+from datetime import datetime
+from typing import Any, Iterable
 
+from apscheduler.executors.pool import ThreadPoolExecutor
+from apscheduler.jobstores.base import JobLookupError
+from apscheduler.jobstores.memory import MemoryJobStore
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.date import DateTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from blinker import signal
 
+from .tasks.catalog import TaskSpec, next_at_run, next_window_open, within_window
 from .utils import store
 from .utils.bus import bus
 from .utils.log import logger
@@ -20,41 +29,9 @@ log = logger(__name__)
 
 task_changed = signal('task-changed')
 
-_huey = None  # kept for test/legacy attribute compatibility
-_lock = threading.RLock()
-_periodic: dict[str, "PeriodicRegistration"] = {}
-_pending_once: deque[tuple[str, str | None, list[Any]]] = deque()
-_pending_periodic: deque[str] = deque()
-_busy = threading.Event()
-_wakeup_lock = threading.Lock()
-_wakeup_callbacks: list[Callable[[], None]] = []
-
-
-@dataclass
-class PeriodicRegistration:
-    name: str
-    validate: Callable[[datetime], bool]
-    run: Callable[[], Any]
-
-    def __call__(self):
-        with _lock:
-            if self.name not in _pending_periodic:
-                _pending_periodic.append(self.name)
-        _notify_wakeup()
-
-    def unregister(self):
-        with _lock:
-            _periodic.pop(self.name, None)
-
-
-def _notify_wakeup() -> None:
-    with _wakeup_lock:
-        callbacks = list(_wakeup_callbacks)
-    for cb in callbacks:
-        try:
-            cb()
-        except Exception:
-            pass
+_BUSY_LOCK = threading.Lock()
+_BUSY = 0
+_runner: 'JobRunner | None' = None
 
 
 def notify(value: Any) -> None:
@@ -72,241 +49,273 @@ def record(name: str, value: Any) -> None:
     notify(value)
 
 
-def _run_once(name: str, function: str | None, args: list[Any]):
-    from .tasks.helper import execute_one_off
-    _busy.set()
-    try:
-        return execute_one_off(name, function, args)
-    finally:
-        _busy.clear()
-
-
-def _run_periodic(name: str):
-    from .tasks.helper import execute_task
-    _busy.set()
-    try:
-        return execute_task(name)
-    finally:
-        _busy.clear()
-
-
-def register_periodic(name: str, validate: Callable[[datetime], bool], run: Callable[[], Any]) -> PeriodicRegistration:
-    if SHUTDOWN_EVENT.is_set():
-        raise GracefulExit("Scheduler is stopping")
-    with _lock:
-        reg = PeriodicRegistration(name=name, validate=validate, run=run)
-        _periodic[name] = reg
-    _notify_wakeup()
-    return reg
-
-
-def unregister_periodic(name: str) -> None:
-    with _lock:
-        _periodic.pop(name, None)
-
-
-def enqueue_initial_due(stop_event=None) -> None:
-    now = time.time()
-    with _lock:
-        items = list(_periodic.items())
-    for name, wrapper in items:
-        if stop_event is not None and stop_event.is_set():
-            break
-        if store.reserve_due_task(name, now):
-            wrapper()
-
-
-def submit_once(name: str, function: str | None, args: list[Any] | None = None) -> None:
-    if SHUTDOWN_EVENT.is_set():
-        raise GracefulExit("Scheduler is stopping")
-    if function is not None and not isinstance(function, str):
-        raise TypeError('A queued one-off task requires an importable function string')
-    with _lock:
-        _pending_once.append((name, function, list(args or [])))
-    _notify_wakeup()
-
-
 def is_busy() -> bool:
-    return _busy.is_set()
+    with _BUSY_LOCK:
+        return _BUSY > 0
 
 
-def pending_count() -> int:
-    with _lock:
-        return len(_pending_once) + len(_pending_periodic)
+def _enter_busy() -> None:
+    global _BUSY
+    with _BUSY_LOCK:
+        _BUSY += 1
 
 
-def pop_next_job():
-    with _lock:
-        if _pending_once:
-            name, function, args = _pending_once.popleft()
-            return ("once", name, function, args)
-        if _pending_periodic:
-            name = _pending_periodic.popleft()
-            reg = _periodic.get(name)
-            return ("periodic", name, reg)
-    return None
+def _leave_busy() -> None:
+    global _BUSY
+    with _BUSY_LOCK:
+        _BUSY = max(0, _BUSY - 1)
 
 
-def check_due_periodic(now: datetime | None = None, stop_event=None) -> int:
-    now = now or datetime.now()
-    enqueued = 0
-    with _lock:
-        items = list(_periodic.items())
-    for name, reg in items:
-        if stop_event is not None and stop_event.is_set():
-            break
-        try:
-            if reg.validate(now):
-                with _lock:
-                    if name not in _pending_periodic:
-                        _pending_periodic.append(name)
-                enqueued += 1
-        except Exception as exc:
-            log.warning(f"check_due_periodic({name}): {exc}")
-    if enqueued:
-        _notify_wakeup()
-    return enqueued
+class JobRunner:
+    """Single-worker scheduler whose job list mirrors the component catalog."""
 
-
-class AsyncTaskRunner:
-    """Asyncio-driven scheduler and single-worker executor replacing Huey's SQLite consumer."""
-
-    def __init__(self, on_tick: Callable[[], None] | None = None,
-                 stop_event=None, ready_event=None) -> None:
+    def __init__(self, *, on_tick=None, stop_event=None, ready_event=None) -> None:
         self._stop_event = stop_event if stop_event is not None else threading.Event()
         self._ready_event = ready_event
         self._on_tick = on_tick
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._worker_wake: asyncio.Event | None = None
-        self._sched_wake: asyncio.Event | None = None
-        self._async_stop: asyncio.Event | None = None
+        self._lock = threading.RLock()
+        self._specs: dict[str, TaskSpec] = {}
+        self._generations: dict[str, str] = {}
+        self._scheduled: dict[str, str] = {}
+        self._stopping = False
+        self._started = False
+        self._executor = ThreadPoolExecutor(max_workers=1)
+        self._scheduler = BackgroundScheduler(
+            jobstores={'default': MemoryJobStore()},
+            executors={'default': self._executor},
+            job_defaults={
+                'coalesce': True,
+                'max_instances': 1,
+                'misfire_grace_time': None,
+            },
+        )
 
-    def wake(self) -> None:
-        loop = self._loop
-        if loop is not None and not loop.is_closed():
-            try:
-                if self._worker_wake is not None:
-                    loop.call_soon_threadsafe(self._worker_wake.set)
-                if self._sched_wake is not None:
-                    loop.call_soon_threadsafe(self._sched_wake.set)
-            except RuntimeError:
-                pass
+    # -- catalog management -------------------------------------------------
+    @staticmethod
+    def _timing(spec):
+        return spec.interval_seconds, spec.at, spec.before, spec.after, spec.once
 
-    def stop(self) -> None:
-        self._stop_event.set()
-        loop = self._loop
-        if loop is not None and not loop.is_closed():
-            try:
-                if self._async_stop is not None:
-                    loop.call_soon_threadsafe(self._async_stop.set)
-                if self._worker_wake is not None:
-                    loop.call_soon_threadsafe(self._worker_wake.set)
-                if self._sched_wake is not None:
-                    loop.call_soon_threadsafe(self._sched_wake.set)
-            except RuntimeError:
-                pass
+    def register(self, spec: TaskSpec) -> None:
+        if spec.interval_seconds is None and not spec.at:
+            log.warning(f"register: {spec.name} - missing interval/at")
+            return
+        with self._lock:
+            if self._stopping or self._stop_event.is_set():
+                return
+            old = self._specs.get(spec.name)
+            if old is not None and self._timing(old) == self._timing(spec):
+                self._specs[spec.name] = spec
+                return
+            if not spec.once:
+                initial = next_at_run(spec.at) if spec.at and spec.interval_seconds == 86400 else None
+                store.ensure_task_schedule(spec.name, spec.interval_seconds or 86400, initial)
+            elif old is not None and not old.once:
+                store.remove_task_schedule(spec.name)
+            self._remove_job(spec.name)
+            self._generations[spec.name] = uuid.uuid4().hex
+            self._specs[spec.name] = spec
+            self._schedule(spec)
 
-    def run(self) -> None:
-        from .utils.bus import _make_loop
-        loop = _make_loop()
-        asyncio.set_event_loop(loop)
-        self._loop = loop
+    def remove(self, name: str) -> None:
+        with self._lock:
+            store.remove_task_schedule(name)
+            self._specs.pop(name, None)
+            self._generations.pop(name, None)
+            self._remove_job(name)
+
+    def reconcile(self, specs: Iterable[TaskSpec]) -> bool:
+        desired = {spec.name: spec for spec in specs}
+        with self._lock:
+            if self._stopping or self._stop_event.is_set():
+                return False
+            for name in self._specs.keys() - desired.keys():
+                self.remove(name)
+            for spec in desired.values():
+                self.register(spec)
+            return True
+
+    # -- scheduling ---------------------------------------------------------
+    def _next_run_time(self, spec: TaskSpec) -> datetime:
+        if spec.once:
+            return datetime.now()
+        schedule = store.get_task_schedule(spec.name) or {}
+        next_run = schedule.get('next_run')
+        now = datetime.now()
+        when = max(now, datetime.fromtimestamp(next_run)) if next_run is not None else now
+        return next_window_open(spec, when)
+
+    def _schedule(self, spec: TaskSpec) -> None:
+        name = spec.name
+        job_id = f'task:{uuid.uuid4().hex}'
+        self._scheduler.add_job(
+            self._dispatch,
+            trigger=DateTrigger(run_date=self._next_run_time(spec)),
+            id=job_id,
+            kwargs={'name': name, 'generation': self._generations[name], 'job_id': job_id},
+        )
+        self._scheduled[name] = job_id
+
+    def _remove_job(self, name: str) -> None:
+        job_id = self._scheduled.pop(name, None)
+        if job_id is None:
+            return
         try:
-            loop.run_until_complete(self._serve())
-        finally:
-            try:
-                pending = asyncio.all_tasks(loop)
-                for task in pending:
-                    task.cancel()
-                if pending:
-                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-                loop.run_until_complete(loop.shutdown_asyncgens())
-                # Cancellation of to_thread only cancels its asyncio wrapper.
-                # Keep the service alive until the real job threads finish, so
-                # the lifecycle can distinguish a clean stop from a forced exit.
-                loop.run_until_complete(loop.shutdown_default_executor())
-            except Exception:
-                pass
-            loop.close()
-            self._loop = None
-            store.reset_connections()
+            self._scheduler.remove_job(job_id)
+        except JobLookupError:
+            pass
 
-    async def _serve(self) -> None:
-        self._worker_wake = asyncio.Event()
-        self._sched_wake = asyncio.Event()
-        self._async_stop = asyncio.Event()
-        if self._stop_event.is_set():
-            self._async_stop.set()
+    # -- execution ----------------------------------------------------------
+    def _dispatch(self, name: str, generation: str, job_id: str) -> None:
+        with self._lock:
+            if (self._stopping or self._stop_event.is_set() or SHUTDOWN_EVENT.is_set()
+                    or self._generations.get(name) != generation
+                    or self._scheduled.get(name) != job_id):
+                return
+            spec = self._specs[name]
+            self._scheduled.pop(name)
+            now = datetime.now()
+            claimed = within_window(spec, now) and (
+                spec.once or store.reserve_due_task(name, now.timestamp())
+            )
+            if not spec.once:
+                self._schedule(spec)
+        if not claimed and not spec.once:
+            notify({'catalog': True})
+            return
 
-        with _wakeup_lock:
-            _wakeup_callbacks.append(self.wake)
-
-        worker_task = asyncio.create_task(self._worker_loop(), name="hm-job-worker")
-        sched_task = asyncio.create_task(self._schedule_loop(), name="hm-job-scheduler")
-        if self._ready_event is not None:
-            self._ready_event.set()
         try:
-            await self._async_stop.wait()
+            if claimed:
+                self._execute(spec)
+        except GracefulExit:
+            self.stop()
+            return
         finally:
-            with _wakeup_lock:
-                if self.wake in _wakeup_callbacks:
-                    _wakeup_callbacks.remove(self.wake)
-            worker_task.cancel()
-            sched_task.cancel()
-            await asyncio.gather(worker_task, sched_task, return_exceptions=True)
+            if spec.once:
+                with self._lock:
+                    removed = self._generations.get(name) == generation
+                    if removed:
+                        self.remove(name)
+                if removed:
+                    notify({'catalog': True})
 
-    async def _worker_loop(self) -> None:
-        while not self._stop_event.is_set():
-            job = pop_next_job()
-            if job is None:
-                self._worker_wake.clear()
-                job = pop_next_job()
-                if job is None:
-                    await self._worker_wake.wait()
-                    continue
+    def _execute(self, spec: TaskSpec) -> Any:
+        from .tasks.helper import execute_spec
 
-            kind = job[0]
+        _enter_busy()
+        try:
+            return execute_spec(spec)
+        except GracefulExit:
+            raise
+        except Exception as exc:
+            log.exception(f"JobRunner: {spec.name} failed: {exc}")
+        finally:
+            _leave_busy()
+
+    def submit_once(self, name: str, function: str | None, args: list[Any] | None = None) -> None:
+        if SHUTDOWN_EVENT.is_set():
+            raise GracefulExit("Scheduler is stopping")
+        if function is not None and not isinstance(function, str):
+            raise TypeError('A queued one-off task requires an importable function string')
+        self._scheduler.add_job(
+            self._run_once,
+            trigger=DateTrigger(run_date=datetime.now()),
+            id=f"once::{name}::{uuid.uuid4()}",
+            kwargs={'name': name, 'function': function, 'args': list(args or [])},
+        )
+
+    def _run_once(self, name: str, function: str | None, args: list[Any]) -> None:
+        from .tasks.helper import execute_one_off
+
+        _enter_busy()
+        try:
+            execute_one_off(name, function, args)
+        finally:
+            _leave_busy()
+
+    def _maintenance(self) -> None:
+        if self._stopping:
+            return
+        if self._on_tick is not None:
             try:
-                if kind == "once":
-                    _, name, function, args = job
-                    await asyncio.to_thread(_run_once, name, function, args)
-                elif kind == "periodic":
-                    _, name, reg = job
-                    if reg is not None:
-                        def execute(reg=reg):
-                            _busy.set()
-                            try:
-                                return reg.run()
-                            finally:
-                                _busy.clear()
-                        await asyncio.to_thread(execute)
+                self._on_tick()
             except GracefulExit:
                 self.stop()
-                raise
-            except Exception as exc:
-                log.exception(f"AsyncTaskRunner worker error on {job[1]}: {exc}")
 
-    async def _schedule_loop(self) -> None:
-        while not self._stop_event.is_set():
-            if self._on_tick is not None:
-                try:
-                    self._on_tick()
-                except GracefulExit:
-                    self.stop()
-                    raise
+    # -- lifecycle ----------------------------------------------------------
+    def run(self) -> None:
+        if self._stop_event.is_set():
+            return
 
-            if check_due_periodic(stop_event=self._stop_event) or pending_count() > 0:
-                self._worker_wake.set()
+        set_runner(self)
+        with self._lock:
+            self._scheduler.start(paused=True)
+            self._scheduler.add_job(
+                self._maintenance,
+                trigger=IntervalTrigger(seconds=30),
+                id='_maintenance',
+            )
+            self._started = True
+            self._scheduler.resume()
+        notify({'catalog': True})
+        if self._ready_event is not None:
+            self._ready_event.set()
+        log.info("APScheduler task runner started...")
+        try:
+            self._stop_event.wait()
+        finally:
+            self.stop()
+            # APScheduler holds its job-store lock during shutdown. Join the
+            # worker separately so final callbacks can still query the catalog.
+            self._scheduler.shutdown(wait=False)
+            self._executor.shutdown(wait=True)
+            self._started = False
+            set_runner(None)
+            store.reset_connections()
 
-            next_run = store.next_task_run()
-            if next_run is None:
-                timeout = 60.0
-            else:
-                delay = max(0.05, next_run - time.time())
-                timeout = min(delay, 60.0)
+    def stop(self) -> None:
+        self._stopping = True
+        self._stop_event.set()
 
-            self._sched_wake.clear()
-            try:
-                await asyncio.wait_for(self._sched_wake.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
-                pass
+    def next_run(self, name: str) -> datetime | None:
+        with self._lock:
+            job_id = self._scheduled.get(name)
+            job = self._scheduler.get_job(job_id) if job_id is not None else None
+            if job is not None:
+                return getattr(job, 'next_run_time', None)
+            return None
+
+    def catalog_snapshot(self, task_id=None):
+        with self._lock:
+            return [(spec, self.next_run(name)) for name, spec in self._specs.items()
+                    if task_id is None or name == task_id]
+
+
+def set_runner(runner: JobRunner | None) -> None:
+    global _runner
+    _runner = runner
+
+
+def get_runner() -> JobRunner | None:
+    return _runner
+
+
+def register(spec: TaskSpec) -> None:
+    if _runner is not None:
+        _runner.register(spec)
+
+
+def remove(name: str) -> None:
+    if _runner is not None:
+        _runner.remove(name)
+
+
+def reconcile(specs: Iterable[TaskSpec]) -> None:
+    if _runner is not None:
+        _runner.reconcile(specs)
+
+
+def submit_once(name: str, function: str | None, args: list[Any] | None = None) -> None:
+    if _runner is None:
+        log.warning(f"submit_once: no active runner for {name}")
+        return
+    _runner.submit_once(name, function, args)

@@ -78,9 +78,16 @@ NUITKA_ARGS=(
   --include-package=hm
   --include-package=oslo_service
   --include-package=oslo_config
+  --include-package=oslo_log
+  --include-package=apscheduler
+  --include-package=tzlocal
+  --include-package=tzdata
   --include-distribution-metadata=oslo.service
   --include-distribution-metadata=oslo.config
-  '--onefile-tempdir-spec=c:\hm\app'
+  --include-distribution-metadata=oslo.log
+  --include-distribution-metadata=APScheduler
+  --include-distribution-metadata=tzlocal
+  --onefile-tempdir-spec='c:\hm\app'
 )
 
 (

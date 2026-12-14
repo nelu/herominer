@@ -2,17 +2,20 @@ from collections import deque
 import threading
 import time
 
-from flask_socketio import SocketIO
+from flask_socketio import SocketIO, join_room
 from flask import request
 from werkzeug.serving import make_server
 
 from . import WebServer
 from .live_dashboard import LiveDashboard
+from .tasks.routes import task_snapshot
 from ..jobs import task_changed
 from ..utils.bus import bus
 
 
 class SocketIOWebServer(WebServer):
+    _task_room = 'scheduled-tasks'
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
@@ -26,6 +29,8 @@ class SocketIOWebServer(WebServer):
         self._subscribed = False
         self._lifecycle_lock = threading.RLock()
         self._closed = False
+        self._task_lock = threading.Lock()
+        self._task_clients = set()
         self.on_failure = None
 
         self._register_socketio_handlers()
@@ -35,21 +40,29 @@ class SocketIOWebServer(WebServer):
         def on_connect():
             print("WebSocket client connected")
 
+        @self.socketio.on('tasks_subscribe')
+        def on_tasks_subscribe():
+            with self._task_lock:
+                if self._stop_event.is_set():
+                    return
+                join_room(self._task_room)
+                self._task_clients.add(request.sid)
+                self.socketio.emit('tasks_snapshot', task_snapshot(), to=request.sid)
+
         @self.socketio.on('disconnect')
         def on_disconnect(reason=None):
             self.dashboard.disconnect(request.sid)
+            with self._task_lock:
+                self._task_clients.discard(request.sid)
             print("WebSocket client disconnected")
 
         task_changed.connect(self._on_task_changed, weak=False)
 
-    def _on_task_changed(self, sender, run=None, **kwargs):
-        try:
-            self.socketio.emit("task_changed", run)
-        except Exception as exc:
-            print(f"[TaskChanged] Error: {exc}")
-
-    def _on_bus_task_changed(self, _topic, payload):
-        self._on_task_changed('bus', run=payload)
+    def _on_task_changed(self, _sender, **_kwargs):
+        with self._task_lock:
+            if not self._task_clients or self._stop_event.is_set():
+                return
+            self.socketio.emit('tasks_snapshot', task_snapshot(), to=self._task_room)
 
     def _on_bus_log(self, _topic, row):
         if self._stop_event.is_set() or not isinstance(row, dict):
@@ -82,7 +95,6 @@ class SocketIOWebServer(WebServer):
         self.dashboard.closed = False
         if not self._subscribed:
             bus.subscribe("log.", self._on_bus_log)
-            bus.subscribe("task.changed", self._on_bus_task_changed)
             bus.subscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = True
 
@@ -134,7 +146,6 @@ class SocketIOWebServer(WebServer):
         self.socketio.server.shutdown()
         if self._subscribed:
             bus.unsubscribe("log.", self._on_bus_log)
-            bus.unsubscribe("task.changed", self._on_bus_task_changed)
             bus.unsubscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = False
         task_changed.disconnect(self._on_task_changed)

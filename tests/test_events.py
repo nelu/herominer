@@ -3,19 +3,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hm import result, settings
+from hm import result
 from hm.utils import events, store
+from tests.config_helpers import config_overrides
 
 
 class EventsStoreTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.multiple(
-            settings,
-            PROFILE_DIR=self.root / 'profile',
-            STATE_DB_PATH=self.root / 'profile' / 'state.db',
-            JOBS_DB_PATH=self.root / 'profile' / 'jobs.db',
-        ))
+        self.enterContext(config_overrides(paths__profile_dir=str(self.root / 'profile')))
         store.reset_connections()
         events.EVENT_HANDLERS.clear()
         events._cursor = None

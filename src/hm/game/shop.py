@@ -2,7 +2,6 @@ from ..driver import player as driver, JSONConfig
 from . import open_game, play_action, player
 from .heroes.manager import instance as hero_manager
 from ..utils.log import logger
-from ..tasks.helper import schedule_tasks
 
 log = logger(__name__)
 
@@ -85,13 +84,10 @@ def open_shop(shop):
 
 
 def set_tasks(tasks=None):
-    if not tasks:
-        tasks = {}
+    """Reconcile the live schedule from the shop configuration."""
+    from ..tasks import helper
+    from ..tasks.catalog import component_specs
 
-    shops = shop_config()
-    for task_name, conf in shops['lobby_shop'].items():
-        conf["function"] = lambda shop_name=task_name: buy_items(shop_name)
-        tasks[f"lobby_shop.buy_items-{task_name}"] = conf
-
-    schedule_tasks(tasks)
-    return schedule_tasks(shops['tasks'])
+    for spec in component_specs():
+        helper.register_spec(spec)
+    return True

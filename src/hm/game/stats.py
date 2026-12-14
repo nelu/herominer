@@ -2,7 +2,7 @@ import time
 
 from .. import state
 from ..driver import BrowserCommandError, player
-from ..settings import APP_GAME_URL
+from ..config.opts import CONF
 from ..utils.log import logger
 from ..utils.data_model import DataModel
 from ..utils.service import GracefulExit
@@ -16,7 +16,7 @@ def fetch_stats(session, stop, timeout=100, close_tab=False):
         browser = session.browser()
         browser.set_page_load_timeout(timeout)
         del browser.requests  # Only consider traffic from this navigation.
-        browser.get(APP_GAME_URL)
+        browser.get(CONF.game.url)
 
     except (KeyboardInterrupt, GracefulExit) as e:
         raise

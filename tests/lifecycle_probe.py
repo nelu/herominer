@@ -33,12 +33,16 @@ def main():
         'HM_BUS_LOG_PORT': '0',
     })
 
-    from hm import daemon, jobs, lifecycle, settings
+    from hm import daemon, lifecycle
+    from hm.config.opts import load_config
     from hm.driver import player
     from hm.tasks import scheduler
+    from hm.tasks.catalog import TaskSpec
     from hm.utils import store
     from hm.utils.bus import bus
     from hm.web.websocket_server import SocketIOWebServer
+
+    load_config({})
 
     entered = threading.Event()
     child_pid = None
@@ -53,16 +57,11 @@ def main():
             counter.write_text(str(count + 1))
             entered.set()
 
-    def schedule_fixture():
+    def fixture_specs():
         store.ensure_task_schedule('fixture', 3600, time.time() - 1)
-        jobs.register_periodic('fixture',
-                               lambda now: store.reserve_due_task('fixture', now.timestamp()),
-                               run_job)
+        return [TaskSpec(name='fixture', function=run_job, interval_seconds=3600)]
 
-    scheduler.tasks.schedule_game_tasks = schedule_fixture
-    scheduler.schedule_tasks = lambda _: None
-    scheduler.get_configured_tasks = lambda: {'fixture': {}}
-    scheduler._tick = lambda: None
+    scheduler.component_specs = fixture_specs
 
     if mode == 'driver-lock':
         child = multiprocessing.Process(target=blocked_worker)

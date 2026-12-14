@@ -18,7 +18,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from hm import settings
+from hm.config.opts import driver_conf, load_config
 from tests import browser_control_probe as probe
 
 PROBE = Path(__file__).with_name('browser_control_probe.py')
@@ -31,9 +31,10 @@ PROBE = Path(__file__).with_name('browser_control_probe.py')
 class BrowserControlIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        load_config({})
         source_value = (
             os.environ.get('HM_BROWSER_SOURCE')
-            or settings.SELENIUM_DRIVER['binary_location']
+            or driver_conf()['binary_location']
         )
         if not source_value:
             raise unittest.SkipTest('No configured Brave binary')

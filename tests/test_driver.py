@@ -9,7 +9,7 @@ from threading import Thread
 
 from hm.driver import BrowserSession, player
 from hm.driver.config import write_coords
-from hm.settings import APP_GAME_URL
+from hm.config.opts import CONF
 from hm.utils.service import wait
 
 
@@ -50,7 +50,7 @@ class MyTestCase(unittest.TestCase):
 
         #browser.reconnect()
 
-        browser.get(APP_GAME_URL)
+        browser.get(CONF.game.url)
         window_title = browser.title
 
         print(f"Page title: {window_title}")

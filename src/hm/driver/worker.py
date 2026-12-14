@@ -1,7 +1,8 @@
 """Private command dispatcher; all handlers run serially against one session."""
-import os
+import json
 
-from .. import settings
+from ..config.opts import CONF
+from ..config.runtime import config_manager
 from ..utils.log import logger
 from . import BrowserSession
 from .collector import collect_bonus_links
@@ -12,7 +13,7 @@ log = logger(__name__)
 def open_game(session, stop, page_timeout=30):
     browser = session.browser()
     browser.set_page_load_timeout(page_timeout)
-    browser.get(settings.APP_GAME_URL)
+    browser.get(CONF.game.url)
 
 
 def page_info(session, stop):
@@ -30,15 +31,62 @@ COMMANDS = {'open_game': open_game, 'page_info': page_info, 'fetch_stats': fetch
             'collect_bonus_links': collect_bonus_links}
 
 
-def run_worker(channel, stop, identity, ingest_ep):
+def _apply_config_payload(payload):
+    """Apply one bus/pipe payload; return its revision for the acknowledgement."""
+    if not isinstance(payload, dict):
+        return None
+    config_manager.apply_event(payload)
+    for change in payload.get('changes') or ():
+        if isinstance(change, dict) and change.get('group') == 'json':
+            from .config import invalidate_config_cache
+            invalidate_config_cache(change.get('name'))
+    return payload.get('revision')
+
+
+def _subscribe(pub_ep):
+    if not pub_ep:
+        return None, None
+    import zmq
+    context = zmq.Context(io_threads=1)
+    sock = context.socket(zmq.SUB)
+    sock.setsockopt(zmq.LINGER, 0)
+    sock.connect(pub_ep)
+    sock.setsockopt_string(zmq.SUBSCRIBE, 'config.changed')
+    return context, sock
+
+
+def run_worker(channel, stop, identity, ingest_ep, config_values=None,
+               revision=0, pub_ep=None):
+    if config_values:
+        from ..config.opts import apply_snapshot
+        apply_snapshot(config_values)
+    config_manager.prime(revision)
     if ingest_ep:
-        os.environ['HM_BUS_INGEST_ENDPOINT'] = ingest_ep
+        CONF.set_override('ingest_endpoint', ingest_ep, group='logging')
+
+    context, config_sub = _subscribe(pub_ep)
     session = BrowserSession(identity)
     try:
+        channel.send({'type': 'config_ready', 'revision': config_manager.revision})
         while not stop.is_set():
+            if config_sub is not None and config_sub.poll(0):
+                frames = config_sub.recv_multipart()
+                if len(frames) >= 2:
+                    try:
+                        payload = json.loads(frames[1].decode('utf-8'))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        payload = None
+                    applied = _apply_config_payload(payload)
+                    if applied is not None:
+                        channel.send({'type': 'config_applied', 'revision': applied})
+
             if not channel.poll(.2):
                 continue
             request = channel.recv()
+            if request.get('type') == 'config_update':
+                applied = _apply_config_payload(request.get('payload') or {})
+                channel.send({'type': 'config_applied', 'revision': applied})
+                continue
             reply = {'id': request['id']}
             try:
                 handler = COMMANDS[request['command']]
@@ -54,4 +102,8 @@ def run_worker(channel, stop, identity, ingest_ep):
         try:
             session.quit()
         finally:
+            if config_sub is not None:
+                config_sub.close(linger=0)
+            if context is not None:
+                context.term()
             channel.close()

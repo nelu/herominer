@@ -1,41 +1,73 @@
 import asyncio
+import multiprocessing
 import os
 from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from hm import jobs, playback, settings
+from hm import jobs, playback
+from hm.config.opts import CONF, snapshot
+from hm.config.runtime import config_manager
 from hm.driver import BrowserCommandError, DriverInterface
 from hm.tasks import helper
 from hm.utils import bus as bus_mod
 from hm.utils import events, log as log_mod, service, session, store
+from tests.config_helpers import config_overrides
+
+
+def _config_subscriber(pub_ep, values, revision, ready, result):
+    """Spawned process: subscribe to the bus and report the applied hot config."""
+    import json
+
+    import zmq
+
+    from hm.config.opts import apply_snapshot
+    from hm.config.runtime import config_manager
+
+    apply_snapshot(values)
+    config_manager.prime(revision)
+    ctx = zmq.Context(io_threads=1)
+    sub = ctx.socket(zmq.SUB)
+    sub.setsockopt(zmq.LINGER, 0)
+    sub.connect(pub_ep)
+    sub.setsockopt_string(zmq.SUBSCRIBE, 'config.changed')
+    ready.set()
+    try:
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if not sub.poll(100):
+                continue
+            frames = sub.recv_multipart()
+            payload = json.loads(frames[1].decode('utf-8'))
+            if config_manager.apply_event(payload):
+                result.send((config_manager.revision, config_manager.hot_changes()))
+                return
+        result.send(None)
+    finally:
+        sub.close(linger=0)
+        ctx.term()
 
 
 class ZeroMQAsyncArchitectureTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.multiple(
-            settings,
-            PROFILE_DIR=self.root / "profile",
-            STATE_DB_PATH=self.root / "profile" / "state.db",
-            JOBS_DB_PATH=self.root / "profile" / "jobs.db",
-            INPUT_HTTP_DIR=self.root / "runs",
-            BUS_HOST="127.0.0.1",
-            BUS_CTRL_PORT=0,
-            BUS_PUB_PORT=0,
-            BUS_LOG_PORT=0,
+        self.enterContext(config_overrides(
+            paths__profile_dir=str(self.root / "profile"),
+            paths__input_http_dir=str(self.root / "runs"),
+            DEFAULT__bus_host="127.0.0.1",
+            DEFAULT__bus_ctrl_port=0,
+            DEFAULT__bus_pub_port=0,
+            DEFAULT__bus_log_port=0,
         ))
         store.reset_connections()
         events.reset_events()
         playback.reset()
         service.clear_shutdown()
         bus_mod.bus.reset_for_tests()
-        jobs._periodic.clear()
-        jobs._pending_once.clear()
-        jobs._pending_periodic.clear()
+        jobs.set_runner(None)
         helper.CONFIG.clear()
         self.addCleanup(service.clear_shutdown)
         self.addCleanup(playback.reset)
@@ -111,6 +143,8 @@ class ZeroMQAsyncArchitectureTests(unittest.TestCase):
         self.assertEqual(store.max_event_id(), 0)
 
     def test_async_task_runner_executes_without_jobs_db(self):
+        from hm.tasks.catalog import TaskSpec
+
         executed = []
         done = threading.Event()
 
@@ -119,11 +153,9 @@ class ZeroMQAsyncArchitectureTests(unittest.TestCase):
             done.set()
             return True
 
-        helper.set_task_config("mem_task", {"function": run_fn, "interval": "10 seconds"})
         store.ensure_task_schedule("mem_task", 10, next_run=time.time() - 1)
-        jobs.register_periodic("mem_task", lambda now: store.reserve_due_task("mem_task", now.timestamp()), run_fn)
-
-        runner = jobs.AsyncTaskRunner()
+        runner = jobs.JobRunner()
+        runner.register(TaskSpec(name="mem_task", function=run_fn, interval_seconds=10))
         thread = threading.Thread(target=runner.run, daemon=True)
         thread.start()
         try:
@@ -151,6 +183,56 @@ class ZeroMQAsyncArchitectureTests(unittest.TestCase):
         self.assertEqual((state, result_val), ("finished", 7))
         self.assertFalse((self.root / "runs" / "playback.db").exists())
         playback.release(token)
+
+    def test_config_changed_reaches_child_process(self):
+        bus_mod.bus.start(bind_tcp=True, write_endpoint_file=False)
+        pub_ep = bus_mod.bus.endpoints['pub']
+        self.assertTrue(pub_ep)
+
+        config_manager.reset_for_tests()
+        old = CONF.game.url
+        self.addCleanup(lambda: CONF.set_override('url', old, group='game'))
+
+        ctx = multiprocessing.get_context('spawn')
+        ready = ctx.Event()
+        reader, writer = ctx.Pipe(duplex=False)
+        child = ctx.Process(
+            target=_config_subscriber,
+            args=(pub_ep, snapshot(), config_manager.revision, ready, writer),
+        )
+        child.start()
+        writer.close()
+        self.addCleanup(child.join, 5)
+        self.addCleanup(child.terminate)
+        self.addCleanup(reader.close)
+
+        self.assertTrue(ready.wait(10), 'child config subscriber did not start')
+        time.sleep(.3)  # let the SUB connection complete before publishing
+        payload = config_manager.update('game', 'url', 'https://child.example/')
+
+        self.assertTrue(reader.poll(10), 'child did not receive config.changed')
+        applied = reader.recv()
+        self.assertIsNotNone(applied)
+        revision, hot = applied
+        self.assertEqual(revision, payload['revision'])
+        self.assertIn({'group': 'game', 'name': 'url', 'value': 'https://child.example/'}, hot)
+
+    def test_worker_control_syncs_hot_config_over_pipe(self):
+        config_manager.reset_for_tests()
+        old = CONF.game.url
+        self.addCleanup(lambda: CONF.set_override('url', old, group='game'))
+        client = DriverInterface()
+        self.addCleanup(config_manager.unsubscribe, client._on_config_change)
+        client._worker_revision = 0
+        config_manager.update('game', 'url', 'https://pipe.example/')
+        channel = Mock()
+
+        client._handle_worker_control({'type': 'config_ready', 'revision': 0}, channel)
+
+        message = channel.send.call_args.args[0]
+        self.assertEqual(message['type'], 'config_update')
+        self.assertIn({'group': 'game', 'name': 'url', 'value': 'https://pipe.example/'},
+                      message['payload']['hot'])
 
     def test_shutdown_via_zmq_control_without_sqlite(self):
         bus_mod.bus.start(bind_tcp=True, write_endpoint_file=True)

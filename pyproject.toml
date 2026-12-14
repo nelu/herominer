@@ -8,6 +8,7 @@ version = "1.0.0"
 description = "Hero Wars desktop and browser automation application"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "APScheduler==3.11.0",
     "certifi==2026.10.23",
     "blinker==1.9.0",
     "Flask==3.0.3",
@@ -17,6 +18,7 @@ dependencies = [
     "cotyledon==2.2.0",
     "futurist==3.5.0",
     "oslo.config==10.8.1",
+    "oslo.log==8.4.0",
     "oslo.service==4.9.0",
     "parse==1.20.2",
     "psutil==7.0.0",
@@ -26,7 +28,6 @@ dependencies = [
     "pytimeparse==1.1.8",
     "pywin32==310",
     "pyzmq==27.3.0",
-    "huey==3.5.4",
     "selenium==4.30.0",
     "selenium-wire-lw==3.0.2",
     "selenium-wire-undetected-chromedriver-lw==1.0.1",

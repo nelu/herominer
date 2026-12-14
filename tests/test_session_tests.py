@@ -4,19 +4,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hm import settings
 from hm.utils import session, store
+from tests.config_helpers import config_overrides
 
 
 class SessionStoreTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.multiple(
-            settings,
-            PROFILE_DIR=self.root / 'profile',
-            STATE_DB_PATH=self.root / 'profile' / 'state.db',
-            JOBS_DB_PATH=self.root / 'profile' / 'jobs.db',
-        ))
+        self.enterContext(config_overrides(paths__profile_dir=str(self.root / 'profile')))
         store.reset_connections()
         self.addCleanup(store.reset_connections)
 

@@ -1,4 +1,4 @@
-"""Portable SQLite state used by the daemon, web server and Huey worker."""
+"""Portable SQLite state shared by the daemon, web server and task runner."""
 from contextlib import closing, contextmanager
 import json
 import sqlite3
@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import settings
+from ..config.opts import CONF
 
 
 class StoreError(Exception):
@@ -74,7 +74,7 @@ create table if not exists task_schedule (
 
 
 def _path():
-    return Path(settings.STATE_DB_PATH)
+    return Path(CONF.paths.profile_dir) / 'state.db'
 
 
 def conn():
@@ -445,13 +445,23 @@ def reserve_due_task(name, now=None):
         entry = cache.get(name)
         if entry is None or entry['next_run'] > now:
             return False
-        new_next = now + entry['interval_seconds']
-        entry['next_run'] = new_next
-        entry['updated_at'] = now
-    with _tx(immediate=True) as db:
-        db.execute('update task_schedule set next_run=?, updated_at=? where name=?',
-                   (new_next, now, name))
-    return True
+        current = None
+        with _tx(immediate=True) as db:
+            updated = db.execute(
+                'update task_schedule set next_run=? + interval_seconds, updated_at=? '
+                'where name=? and next_run<=? returning interval_seconds, next_run, updated_at',
+                (now, now, name, now),
+            ).fetchone()
+            if updated is None:
+                current = db.execute('select * from task_schedule where name=?', (name,)).fetchone()
+        if updated is None:
+            if current is None:
+                cache.pop(name, None)
+            else:
+                cache[name] = dict(current)
+            return False
+        entry.update(dict(updated))
+        return True
 
 
 def next_task_run():
