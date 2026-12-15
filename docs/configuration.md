@@ -29,6 +29,7 @@ fed to `ConfigOpts`.
 | Option | Default | Environment | Meaning |
 | --- | --- | --- | --- |
 | `resolution` | `1440x900` | `HM_RESOLUTION` | Resolution used to select action files. |
+| `timezone` | System timezone | `HM_TIMEZONE` | IANA timezone for the application clock and task schedules, e.g. `Europe/Bucharest` or `UTC`. |
 | `bus_host` | `127.0.0.1` | `HM_BUS_HOST` | Interface the ZeroMQ bus binds to. |
 | `bus_ctrl_port` | `0` | `HM_BUS_CTRL_PORT` | Control RPC port (0 = ephemeral). |
 | `bus_pub_port` | `0` | `HM_BUS_PUB_PORT` | Publish port (0 = ephemeral). |
@@ -57,7 +58,8 @@ fed to `ConfigOpts`.
 | `path` | `C:\Program Files (x86)\MacroRecorder\MacroRecorder.exe` | `HM_DRIVER_PATH` | Macro Recorder executable. |
 | `play_timeout` | `700` | `HM_DRIVER_PLAY_TIMEOUT` | Playback timeout (seconds). |
 | `idle_close` | `180` | `HM_DRIVER_IDLE_CLOSE` | Idle seconds before closing the game. |
-| `cache_dir` | none | `HM_DRIVER_DIR` | Driver download cache; empty uses `<profile>/drivers`. |
+| `probe_while_playing` | `false` | `HM_DRIVER_PROBE_WHILE_PLAYING` | Refresh dashboard tabs and URL during macro playback. Can be changed at runtime. |
+| `cache_dir` | `$paths.data_dir/browser/drivers` | `HM_DRIVER_DIR` | Driver download cache, separate from the runtime profile. |
 
 ### `[browser]`
 
@@ -109,7 +111,12 @@ Updates are classified:
 | --- | --- | --- |
 | Hot | `game.url`, `driver.play_timeout`, `driver.idle_close`, `logging.verbosity` | Applied immediately in the daemon and propagated to the browser worker. |
 | Worker restart | browser binary/version/headless/user-data, driver cache | Applied to `CONF`; the Selenium worker is respawned at the next request. |
-| App restart | paths, bus ports, log file | Rejected by the runtime API with `409 restart_required`. |
+| App restart | paths, bus ports, log file, timezone | Rejected by the runtime API with `409 restart_required`. |
+
+Set `HM_TIMEZONE` in `.env` or the process environment and restart the app.
+Task `at`, `before`, and `after` use this timezone; intervals still measure
+elapsed time. A daily `at` schedule keeps its local time across daylight saving
+changes. Previously saved due times retain their stored instants.
 
 The web endpoint is `PUT /configuration/runtime` with
 `{"group": "game", "name": "url", "value": "..."}`. `GET` returns the current

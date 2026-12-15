@@ -20,6 +20,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from blinker import signal
 
 from .tasks.catalog import TaskSpec, next_at_run, next_window_open, within_window
+from .timeutil import app_from_timestamp, app_now, app_tz
 from .utils import store
 from .utils.bus import bus
 from .utils.log import logger
@@ -81,6 +82,7 @@ class JobRunner:
         self._started = False
         self._executor = ThreadPoolExecutor(max_workers=1)
         self._scheduler = BackgroundScheduler(
+            timezone=app_tz(),
             jobstores={'default': MemoryJobStore()},
             executors={'default': self._executor},
             job_defaults={
@@ -107,7 +109,7 @@ class JobRunner:
                 self._specs[spec.name] = spec
                 return
             if not spec.once:
-                initial = next_at_run(spec.at) if spec.at and spec.interval_seconds == 86400 else None
+                initial = next_at_run(spec.daily_at) if spec.daily_at else None
                 store.ensure_task_schedule(spec.name, spec.interval_seconds or 86400, initial)
             elif old is not None and not old.once:
                 store.remove_task_schedule(spec.name)
@@ -137,11 +139,11 @@ class JobRunner:
     # -- scheduling ---------------------------------------------------------
     def _next_run_time(self, spec: TaskSpec) -> datetime:
         if spec.once:
-            return datetime.now()
+            return app_now()
         schedule = store.get_task_schedule(spec.name) or {}
         next_run = schedule.get('next_run')
-        now = datetime.now()
-        when = max(now, datetime.fromtimestamp(next_run)) if next_run is not None else now
+        now = app_now()
+        when = app_from_timestamp(next_run) if next_run is not None and next_run > now.timestamp() else now
         return next_window_open(spec, when)
 
     def _schedule(self, spec: TaskSpec) -> None:
@@ -149,7 +151,7 @@ class JobRunner:
         job_id = f'task:{uuid.uuid4().hex}'
         self._scheduler.add_job(
             self._dispatch,
-            trigger=DateTrigger(run_date=self._next_run_time(spec)),
+            trigger=DateTrigger(run_date=self._next_run_time(spec), timezone=self._scheduler.timezone),
             id=job_id,
             kwargs={'name': name, 'generation': self._generations[name], 'job_id': job_id},
         )
@@ -173,10 +175,11 @@ class JobRunner:
                 return
             spec = self._specs[name]
             self._scheduled.pop(name)
-            now = datetime.now()
-            claimed = within_window(spec, now) and (
-                spec.once or store.reserve_due_task(name, now.timestamp())
-            )
+            now = app_now()
+            claimed = False
+            if within_window(spec, now):
+                following = next_at_run(spec.daily_at, now) if spec.daily_at and not spec.once else None
+                claimed = spec.once or store.reserve_due_task(name, now.timestamp(), next_run=following)
             if not spec.once:
                 self._schedule(spec)
         if not claimed and not spec.once:
@@ -218,7 +221,7 @@ class JobRunner:
             raise TypeError('A queued one-off task requires an importable function string')
         self._scheduler.add_job(
             self._run_once,
-            trigger=DateTrigger(run_date=datetime.now()),
+            trigger=DateTrigger(run_date=app_now(), timezone=self._scheduler.timezone),
             id=f"once::{name}::{uuid.uuid4()}",
             kwargs={'name': name, 'function': function, 'args': list(args or [])},
         )
@@ -251,7 +254,7 @@ class JobRunner:
             self._scheduler.start(paused=True)
             self._scheduler.add_job(
                 self._maintenance,
-                trigger=IntervalTrigger(seconds=30),
+                trigger=IntervalTrigger(seconds=30, timezone=self._scheduler.timezone),
                 id='_maintenance',
             )
             self._started = True

@@ -4,10 +4,11 @@ import time
 
 from flask import request
 from flask_socketio import join_room, leave_room
-from psutil import Error as ProcessError
+from psutil import Error as ProcessError, cpu_percent
 
 from ..driver.control import DriverControl
 from .dashboard import player_snapshot
+from .system_status import ApplicationResources, GpuMonitor, read_metric, system_snapshot
 
 
 class LiveDashboard:
@@ -16,6 +17,8 @@ class LiveDashboard:
     def __init__(self, socketio):
         self.io = socketio
         self.control = DriverControl()
+        self.resources = ApplicationResources()
+        self.gpu = GpuMonitor()
         self.clients = set()
         self.lock = threading.RLock()
         self.changed = threading.Event()
@@ -35,7 +38,10 @@ class LiveDashboard:
             self.publish('driver_status', self.control.snapshot(), request.sid)
             self.publish('dashboard_status', player_snapshot(), request.sid)
             if self.observer is None:
+                self.publish('system_status', system_snapshot(resources=self.resources.snapshot()), request.sid)
                 self.observer = self.io.start_background_task(self.observe)
+            else:
+                self.io.emit('system_status', self.last['system_status'], to=request.sid)
 
     def disconnect(self, sid):
         with self.lock:
@@ -60,6 +66,8 @@ class LiveDashboard:
 
     def observe(self):
         reconcile = 0
+        system_due = 0
+        cpu_ready = False
         try:
             while True:
                 with self.lock:
@@ -68,10 +76,19 @@ class LiveDashboard:
                         return
                     dirty = self.changed.is_set()
                     self.changed.clear()
-                    self.publish('driver_status', self.control.snapshot())
+                    self.publish('driver_status', self.control.snapshot(refresh_page=True))
                     if dirty or time.monotonic() >= reconcile:
                         self.publish('dashboard_status', player_snapshot())
                         reconcile = time.monotonic() + 15
+                    now = time.monotonic()
+                    if now >= system_due:
+                        cpu = read_metric(cpu_percent)
+                        # The first non-blocking CPU reading on this thread is not meaningful.
+                        self.publish('system_status', system_snapshot(cpu=cpu if cpu_ready else None,
+                                                                      gpu=self.gpu.sample(),
+                                                                      resources=self.resources.snapshot()))
+                        cpu_ready = cpu is not None
+                        system_due = now + 1
                 self.changed.wait(1)
         finally:
             with self.lock:

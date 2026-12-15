@@ -26,11 +26,17 @@ class MacroRecorderDriver:
         self._recorders = []  # Popen handles, including a resident launched idle
         self._playback_token = None
         self._cancelled_token = None
+        self._current_macro = None
 
     def owned_recorders(self):
         with self.recorder_lock:
             self._recorders[:] = [p for p in self._recorders if p.poll() is None]
             return list(self._recorders)
+
+    def recorder_status(self):
+        with self.recorder_lock:
+            busy = self._playback_token is not None
+            return self.owned_recorders(), busy, self._current_macro if busy else None
 
     def start_recorder(self):
         with self.recorder_lock:
@@ -144,7 +150,7 @@ class MacroRecorderDriver:
 
     def play_file(self, filename):
         """Play a macro file."""
-        FILE = os.path.normpath(os.path.join(str(Path(CONF.paths.data_dir) / CONF.resolution), f"{filename}.mrf"))
+        FILE = os.path.abspath(Path(CONF.paths.data_dir) / CONF.resolution / f"{filename}.mrf")
         if not os.path.isfile(FILE):
             raise FileNotFoundError(f"Macro file not found: {FILE}")
 
@@ -154,7 +160,7 @@ class MacroRecorderDriver:
 
         DETACHED_PROCESS = 0x00000008
 
-        return subprocess.Popen(
+        process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -163,6 +169,8 @@ class MacroRecorderDriver:
             bufsize=1,
             text=True
         )
+        self._current_macro = FILE
+        return process
 
     def play_action(self, action="0_close_browser", timeout: float = 900):
         if state.STOP_SIGNALED:
@@ -218,6 +226,7 @@ class MacroRecorderDriver:
         finally:
             with self.recorder_lock:
                 playback.revoke(token)
+                self._current_macro = None
                 if launched and not completed and self._cancelled_token != token:
                     self._terminate_playback()  # failure intentionally leaves 'stopping' in place
                 self._playback_token = self._cancelled_token = None

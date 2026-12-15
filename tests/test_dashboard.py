@@ -109,6 +109,14 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.get_json()['scope'], 'app')
 
+    def test_runtime_config_can_enable_playback_probes_without_restart(self):
+        with config_overrides(driver__probe_while_playing=False):
+            response = self.client.put('/configuration/runtime', json={
+                'group': 'driver', 'name': 'probe_while_playing', 'value': True,
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(CONF.driver.probe_while_playing)
+
     def test_invalid_database_reports_unavailable(self):
         self.db_path.parent.mkdir()
         self.db_path.write_text('broken database', encoding='utf-8')

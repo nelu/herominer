@@ -1,12 +1,14 @@
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from hm import jobs
 from hm.tasks import helper
-from hm.tasks.catalog import TaskSpec, component_specs
+from hm.tasks.catalog import TaskSpec, component_specs, next_at_run, next_window_open, within_window
 from tests.config_helpers import config_overrides
 from hm.utils import store
 
@@ -40,6 +42,44 @@ class TasksTestCase(unittest.TestCase):
     def test_time_window(self):
         self.assertFalse(helper.within_window({"before": "00:00:00"}))
         self.assertFalse(helper.within_window({"after": "23:59:59"}))
+
+    def test_task_window_uses_application_time(self):
+        with config_overrides(DEFAULT__timezone='America/New_York'):
+            task = {'after': '09:00:00', 'before': '10:00:00'}
+            before = datetime(2026, 3, 8, 12, 59, tzinfo=timezone.utc)
+            opening = datetime(2026, 3, 8, 13, tzinfo=timezone.utc)
+            self.assertFalse(within_window(task, before))
+            self.assertEqual(next_window_open(task, before), opening)
+            self.assertTrue(within_window(task, opening))
+
+    def test_daily_job_reserves_next_local_run_across_dst(self):
+        with config_overrides(DEFAULT__timezone='America/New_York'):
+            zone = ZoneInfo('America/New_York')
+            runner = jobs.JobRunner()
+            self.assertEqual(runner._scheduler.timezone, zone)
+            spec = TaskSpec(name='daily', function=lambda: True, at='09:00:00', interval_seconds=86400)
+            first = datetime(2026, 3, 7, 9, tzinfo=zone)
+            next_day = datetime(2026, 3, 8, 9, tzinfo=zone)
+            with patch('hm.tasks.catalog.app_now', return_value=first.replace(hour=8)):
+                runner.register(spec)
+            self.assertEqual(store.get_task_schedule(spec.name)['next_run'], first.timestamp())
+            with patch('hm.jobs.app_now', return_value=first), patch.object(runner, '_execute') as execute:
+                runner._dispatch(spec.name, runner._generations[spec.name], runner._scheduled[spec.name])
+            execute.assert_called_once_with(spec)
+            self.assertEqual(store.get_task_schedule(spec.name)['next_run'], next_day.timestamp())
+            self.assertEqual(next_day.timestamp() - first.timestamp(), 23 * 3600)
+            with patch('hm.tasks.helper.app_now', return_value=first), patch('hm.tasks.helper.run_package', return_value=True):
+                self.assertTrue(helper.execute_spec(spec))
+            with patch('hm.tasks.helper.app_now', return_value=next_day), patch('hm.tasks.helper.run_package', return_value=True):
+                self.assertTrue(helper.execute_spec(spec))
+                self.assertIsNone(helper.execute_spec(spec))
+
+    def test_repeated_hour_does_not_schedule_a_second_daily_run(self):
+        with config_overrides(DEFAULT__timezone='America/New_York'):
+            zone = ZoneInfo('America/New_York')
+            repeated = datetime(2026, 11, 1, 1, 15, tzinfo=zone, fold=1)
+            following = datetime(2026, 11, 2, 1, 30, tzinfo=zone)
+            self.assertEqual(next_at_run('01:30:00', repeated), following.timestamp())
 
     def test_schedule_registers_task(self):
         runner = jobs.JobRunner()

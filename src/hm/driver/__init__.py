@@ -258,17 +258,21 @@ class BrowserClient:
         finally:
             child.close()
 
-    def request(self, command, timeout, **args):
+    def request(self, command, timeout, *, spawn=True, **args):
         """Execute a named operation on the managed session, one at a time."""
         with self._requests:
             with self._lifecycle:
-                if self.selenium_worker and not self.selenium_worker.is_alive():
-                    self.stop_chromium()
-                if self._config_stale:
-                    self.stop_chromium()
-                    self._config_stale = False
-                if self.selenium_worker is None:
-                    self._spawn_worker()
+                if spawn:
+                    if self.selenium_worker and not self.selenium_worker.is_alive():
+                        self.stop_chromium()
+                    if self._config_stale:
+                        self.stop_chromium()
+                        self._config_stale = False
+                    if self.selenium_worker is None:
+                        self._spawn_worker()
+                elif (self._config_stale or self.selenium_worker is None
+                      or not self.selenium_worker.is_alive() or not self.owned_browser()):
+                    return None
                 worker, stopped = self.selenium_worker, self._stop_event
                 channel = self._commands
                 assert worker and stopped and channel
@@ -297,12 +301,29 @@ class BrowserClient:
                         break
                 raise ConnectionError(f'{command}: Selenium worker stopped')
             except (OSError, EOFError):
+                # This includes TimeoutError. Close the channel before another
+                # request can see the timed-out command's late reply.
                 self.stop_chromium()
                 raise
             finally:
                 with self._lifecycle:
                     if self.selenium_worker is None:
                         self._close_worker_channel()
+
+    def page_details(self, expected, timeout=3):
+        """Sample the existing session only when no other request is in flight."""
+        if not self._requests.acquire(blocking=False):
+            return None
+        try:
+            if expected != self.owned_browser():
+                return None
+            return self.request('page_details', timeout=timeout, spawn=False)
+        except TimeoutError:
+            log.warning('Dashboard browser probe timed out after %ss; stopped the managed session', timeout)
+        except (OSError, EOFError, RuntimeError, psutil.Error):
+            log.debug('Dashboard browser probe failed', exc_info=True)
+        finally:
+            self._requests.release()
 
     def _recover_exhausted_worker(self, worker):
         # request() holds _requests so nothing can spawn until cleanup is done.

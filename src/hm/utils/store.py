@@ -413,7 +413,7 @@ def ensure_task_schedule(name, interval_seconds, next_run=None):
                     'updated_at': now,
                 }
             elif int(row[0] or 0) != int(interval_seconds):
-                target_next = now + interval_seconds
+                target_next = next_run if next_run is not None else now + interval_seconds
                 db.execute('update task_schedule set interval_seconds=?, next_run=?, updated_at=? where name=?',
                            (interval_seconds, target_next, now, name))
                 cache[name] = {
@@ -438,7 +438,7 @@ def get_task_schedule(name):
         return dict(entry) if entry else None
 
 
-def reserve_due_task(name, now=None):
+def reserve_due_task(name, now=None, *, next_run=None):
     now = time.time() if now is None else now
     cache = _load_schedule_cache()
     with _schedule_lock:
@@ -448,9 +448,9 @@ def reserve_due_task(name, now=None):
         current = None
         with _tx(immediate=True) as db:
             updated = db.execute(
-                'update task_schedule set next_run=? + interval_seconds, updated_at=? '
+                'update task_schedule set next_run=coalesce(?, ? + interval_seconds), updated_at=? '
                 'where name=? and next_run<=? returning interval_seconds, next_run, updated_at',
-                (now, now, name, now),
+                (next_run, now, now, name, now),
             ).fetchone()
             if updated is None:
                 current = db.execute('select * from task_schedule where name=?', (name,)).fetchone()

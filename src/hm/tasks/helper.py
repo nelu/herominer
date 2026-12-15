@@ -1,9 +1,11 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 import threading
+import time
 
 from pytimeparse import parse
 
 from .. import jobs
+from ..timeutil import app_from_timestamp, app_now
 from ..utils.service import run_package, GracefulExit
 from ..utils import session, store
 from ..utils.log import logger
@@ -26,15 +28,7 @@ def has_ran(task_name, outside_timeframe):
         return False
     lr = get_last_run(task_name)
     offset = 10  # trigger 10 seconds earlier; 1s should be sufficient for the task last run to get updated
-    return lr and (datetime.now() - lr).total_seconds() + offset <= interval
-
-
-def _next_at_run(at, now=None):
-    now = now or datetime.now()
-    target = datetime.combine(now.date(), datetime.strptime(at, "%H:%M:%S").time())
-    if target <= now:
-        target += timedelta(days=1)
-    return target.timestamp()
+    return lr and time.time() - lr.timestamp() + offset <= interval
 
 
 def schedule_task(task_name, config):
@@ -100,7 +94,7 @@ def execute_task(task_name):
 
 
 def execute_spec(spec: TaskSpec):
-    now = datetime.now()
+    now = app_now()
 
     if not within_window(spec, now):
         log.debug(f"execute_task: {spec.name} - skipped outside time window")
@@ -110,12 +104,18 @@ def execute_spec(spec: TaskSpec):
     schedule = store.get_task_schedule(spec.name) or {}
     next_run = schedule.get("next_run")
 
-    if has_ran(spec.name, interval_seconds):
+    if spec.daily_at:
+        last_run = get_last_run(spec.name)
+        already_ran = last_run is not None and last_run.date() == now.date()
+    else:
+        already_ran = has_ran(spec.name, interval_seconds)
+    if already_ran:
         log.debug(f"execute_task: {spec.name} - skipping (already ran)")
         return None
 
     log.info(f"execute_task: {spec.name}")
 
+    started = time.monotonic()
     update_run_stats(spec.name, now, next_run, interval_seconds=interval_seconds,
                      once=spec.once, function=spec.function)
     tag_checks = parse_tag_actions(spec.tags)
@@ -130,14 +130,14 @@ def execute_spec(spec: TaskSpec):
                      interval_seconds=interval_seconds, once=spec.once,
                      function=spec.function)
 
-    duration = (datetime.now() - now).total_seconds()
+    duration = time.monotonic() - started
     log.debug(f"execute_task: {spec.name} - result: {r}. Duration: {duration}s.")
 
     return r
 
 
 def execute_one_off(task_name, function, args):
-    now = datetime.now()
+    now = app_now()
     with CONFIG_LOCK:
         config = CONFIG.get(task_name, {})
 
@@ -149,6 +149,7 @@ def execute_one_off(task_name, function, args):
         "function": str(function),
         "interval_seconds": 1,
         "task_start": now.strftime('%Y-%m-%d %H:%M:%S'),
+        "task_start_epoch": now.timestamp(),
         "task_nextrun": None,
         "task_finish": None,
         "task_result": None,
@@ -160,7 +161,7 @@ def execute_one_off(task_name, function, args):
         return False
 
     r = run_package({'function': function, 'args': args or []}, log)
-    value["task_finish"] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    value["task_finish"] = app_now().strftime('%Y-%m-%d %H:%M:%S')
     value["task_result"] = r
     jobs.record(task_name, value)
     return r
@@ -203,9 +204,15 @@ def remove_task(task_name):
 
 
 def get_last_run(task_name):
-    """Retrieve last run time from the state store."""
+    """Retrieve the last run as an aware datetime in the current app zone."""
     last_run = session.status('tasks').get(task_name)
-    return last_run and datetime.strptime(last_run['task_start'], "%Y-%m-%d %H:%M:%S")
+    if not last_run:
+        return None
+    timestamp = last_run.get('task_start_epoch')
+    if timestamp is None:
+        # Older records were written in the system timezone.
+        timestamp = datetime.strptime(last_run['task_start'], "%Y-%m-%d %H:%M:%S").timestamp()
+    return app_from_timestamp(timestamp)
 
 
 def update_run_stats(task_name, task_start, next_run=None, task_result=None, *,
@@ -226,9 +233,10 @@ def update_run_stats(task_name, task_start, next_run=None, task_result=None, *,
         "function": str(function),
         "interval_seconds": interval_seconds,
         "task_start": task_start.strftime('%Y-%m-%d %H:%M:%S'),
-        "task_nextrun": (datetime.fromtimestamp(next_run).strftime('%Y-%m-%d %H:%M:%S')
-                         if next_run else None),
-        "task_finish": datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        "task_start_epoch": task_start.timestamp(),
+        "task_nextrun": (app_from_timestamp(next_run).strftime('%Y-%m-%d %H:%M:%S')
+                         if next_run is not None else None),
+        "task_finish": app_now().strftime('%Y-%m-%d %H:%M:%S'),
         "task_result": task_result,
     }
 

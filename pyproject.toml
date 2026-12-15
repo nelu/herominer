@@ -31,6 +31,8 @@ dependencies = [
     "selenium==4.30.0",
     "selenium-wire-lw==3.0.2",
     "selenium-wire-undetected-chromedriver-lw==1.0.1",
+    "tzdata==2026.6",
+    "tzlocal==5.4.5",
     "undetected-chromedriver==3.5.5",
 ]
 

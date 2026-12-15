@@ -13,6 +13,8 @@ from typing import Any, Iterable
 
 from pytimeparse import parse
 
+from ..timeutil import app_now, app_tz
+
 
 @dataclass(frozen=True)
 class TaskSpec:
@@ -26,6 +28,10 @@ class TaskSpec:
     once: bool = False
     tags: tuple[str, ...] = ()
     source: str | None = None
+
+    @property
+    def daily_at(self) -> str | None:
+        return self.at if (self.interval_seconds or 86400) == 86400 else None
 
     def with_function(self, function: Any, args: Iterable[Any] = ()) -> 'TaskSpec':
         return replace(self, function=function, args=tuple(args))
@@ -41,12 +47,19 @@ def _parse_time(value: str) -> time:
     return datetime.strptime(value, "%H:%M:%S").time()
 
 
+def _app_time(value: datetime) -> datetime:
+    zone = app_tz()
+    return value.replace(tzinfo=zone) if value.tzinfo is None else value.astimezone(zone)
+
+
 def next_at_run(at: str, now: datetime | None = None) -> float:
-    now = now or datetime.now()
-    target = datetime.combine(now.date(), _parse_time(at))
-    if target <= now:
-        target += timedelta(days=1)
-    return target.timestamp()
+    now = app_now() if now is None else _app_time(now)
+    wall_time = _parse_time(at)
+    target = datetime.combine(now.date(), wall_time, now.tzinfo).timestamp()
+    # Compare instants so a repeated clock hour does not schedule a second run.
+    if target <= now.timestamp():
+        target = datetime.combine(now.date() + timedelta(days=1), wall_time, now.tzinfo).timestamp()
+    return target
 
 
 def within_window(task, now: datetime | None = None) -> bool:
@@ -55,7 +68,7 @@ def within_window(task, now: datetime | None = None) -> bool:
     ``after`` is inclusive and ``before`` is exclusive, matching the legacy
     scheduling behaviour.
     """
-    now = now or datetime.now()
+    now = app_now() if now is None else _app_time(now)
     current = now.time()
 
     before = _field(task, "before")
@@ -71,6 +84,7 @@ def within_window(task, now: datetime | None = None) -> bool:
 
 def next_window_open(task, at: datetime) -> datetime:
     """Return the first moment at or after ``at`` when the task may run."""
+    at = _app_time(at)
     if within_window(task, at):
         return at
 
@@ -79,15 +93,18 @@ def next_window_open(task, at: datetime) -> datetime:
     today = at.date()
 
     if after:
-        candidate = datetime.combine(today, _parse_time(after))
-        if at < candidate:
+        candidate = datetime.combine(today, _parse_time(after), at.tzinfo)
+        if at.time() < candidate.time():
+            # During a repeated hour the opening may have already happened once.
+            if candidate.timestamp() < at.timestamp():
+                candidate = candidate.replace(fold=1)
             return candidate
         if not before:
             return candidate + timedelta(days=1)
 
     if before and at.time() >= _parse_time(before):
         target = after or "00:00:00"
-        return datetime.combine(today + timedelta(days=1), _parse_time(target))
+        return datetime.combine(today + timedelta(days=1), _parse_time(target), at.tzinfo)
 
     return at
 

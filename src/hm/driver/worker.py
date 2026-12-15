@@ -1,6 +1,8 @@
 """Private command dispatcher; all handlers run serially against one session."""
 import json
 
+from selenium.common.exceptions import WebDriverException
+
 from ..config.opts import CONF
 from ..config.runtime import config_manager
 from ..utils.log import logger
@@ -19,7 +21,23 @@ def open_game(session, stop, page_timeout=30):
 def page_info(session, stop):
     browser = session.browser()
     return {'pid': browser.browser_pid, 'url': browser.current_url,
-            'ready': browser.execute_script('return document.readyState')}
+             'ready': browser.execute_script('return document.readyState')}
+
+
+def page_details(session, stop):
+    browser = session.selenium  # Never call session.browser(): it can launch Chromium.
+    if browser is None:
+        return None
+    details = {}
+    try:
+        details['tabs'] = len(browser.window_handles)
+    except WebDriverException:
+        pass
+    try:
+        details['url'] = browser.current_url
+    except WebDriverException:
+        pass  # The current tab may have closed even though other tabs are open.
+    return details or None
 
 
 def fetch_stats(session, stop, **args):
@@ -27,7 +45,7 @@ def fetch_stats(session, stop, **args):
     return fetch_stats_with_retries(session, stop, **args)
 
 
-COMMANDS = {'open_game': open_game, 'page_info': page_info, 'fetch_stats': fetch_stats,
+COMMANDS = {'open_game': open_game, 'page_info': page_info, 'page_details': page_details, 'fetch_stats': fetch_stats,
             'collect_bonus_links': collect_bonus_links}
 
 

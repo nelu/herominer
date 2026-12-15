@@ -27,6 +27,7 @@ HOT_OPTIONS = frozenset({
     ('driver', 'path'),
     ('driver', 'play_timeout'),
     ('driver', 'idle_close'),
+    ('driver', 'probe_while_playing'),
     ('game', 'url'),
     ('logging', 'verbosity'),
     ('logging', 'bus_enabled'),

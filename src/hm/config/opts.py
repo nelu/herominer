@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 from oslo_config import cfg
@@ -41,6 +42,8 @@ _OPTS = {
     DEFAULT: [
         cfg.StrOpt('resolution', default='1440x900',
                    help='Screen resolution used to select action files. Env: HM_RESOLUTION.'),
+        cfg.StrOpt('timezone', default='America/Halifax',
+                   help='IANA timezone for application time and task schedules; empty uses the system zone. Env: HM_TIMEZONE.'),
         cfg.StrOpt('bus_host', default='127.0.0.1',
                    help='Interface the ZeroMQ bus binds to. Env: HM_BUS_HOST.'),
         cfg.IntOpt('bus_ctrl_port', default=0,
@@ -76,8 +79,10 @@ _OPTS = {
                    help='Macro playback timeout in seconds. Env: HM_DRIVER_PLAY_TIMEOUT.'),
         cfg.IntOpt('idle_close', default=180,
                    help='Seconds of idle before the game is closed. Env: HM_DRIVER_IDLE_CLOSE.'),
-        cfg.StrOpt('cache_dir', default=None,
-                   help='Browser driver download cache; empty uses <profile>/drivers. Env: HM_DRIVER_DIR.'),
+        cfg.BoolOpt('probe_while_playing', default=False,
+                    help='Refresh dashboard tabs and URL during macro playback. Env: HM_DRIVER_PROBE_WHILE_PLAYING.'),
+        cfg.StrOpt('cache_dir', default='$paths.data_dir/browser/drivers',
+                   help='Browser driver download cache; empty uses <data_dir>/browser/drivers. Env: HM_DRIVER_DIR.'),
     ],
     BROWSER: [
         cfg.StrOpt('binary', default='C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
@@ -110,6 +115,7 @@ _OPTS = {
 # historical ``HM_*`` surface so existing deployments keep working.
 _ENV_NAMES = {
     (DEFAULT.name, 'resolution'): 'HM_RESOLUTION',
+    (DEFAULT.name, 'timezone'): 'HM_TIMEZONE',
     (DEFAULT.name, 'bus_host'): 'HM_BUS_HOST',
     (DEFAULT.name, 'bus_ctrl_port'): 'HM_BUS_CTRL_PORT',
     (DEFAULT.name, 'bus_pub_port'): 'HM_BUS_PUB_PORT',
@@ -125,6 +131,7 @@ _ENV_NAMES = {
     (DRIVER.name, 'path'): 'HM_DRIVER_PATH',
     (DRIVER.name, 'play_timeout'): 'HM_DRIVER_PLAY_TIMEOUT',
     (DRIVER.name, 'idle_close'): 'HM_DRIVER_IDLE_CLOSE',
+    (DRIVER.name, 'probe_while_playing'): 'HM_DRIVER_PROBE_WHILE_PLAYING',
     (DRIVER.name, 'cache_dir'): 'HM_DRIVER_DIR',
     (BROWSER.name, 'binary'): 'HM_BROWSER_BINARY',
     (BROWSER.name, 'headless'): 'HM_HEADLESS',
@@ -226,6 +233,12 @@ def load_config(argv_options: dict | None = None, conf=CONF) -> cfg.ConfigOpts:
             continue
         _apply_cli(conf, key, value)
 
+    if conf.timezone:
+        try:
+            ZoneInfo(conf.timezone)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise ValueError(f'Invalid HM_TIMEZONE {conf.timezone!r}: use an IANA name such as Europe/Bucharest.') from None
+
     _initialized = True
     return conf
 
@@ -278,6 +291,10 @@ def apply_snapshot(values: dict, conf=CONF) -> None:
             _set(conf, group, opt.name, values[key])
 
 
+def _driver_cache_dir(conf) -> str:
+    return conf.driver.cache_dir or str(Path(conf.paths.data_dir) / 'browser' / 'drivers')
+
+
 def driver_conf(conf=CONF) -> dict:
     """Return the Selenium driver settings resolved from configuration."""
     register_options(conf)
@@ -288,7 +305,7 @@ def driver_conf(conf=CONF) -> dict:
         'headless': conf.browser.headless,
         'binary_location': conf.browser.binary,
         'driver_executable_path': conf.browser.chromedriver or None,
-        'driver_cache_dir': conf.driver.cache_dir or str(Path(conf.paths.profile_dir) / 'drivers'),
+        'driver_cache_dir': _driver_cache_dir(conf),
         'user_data_dir': user_data_dir,
         'seleniumwire_options': {
             'auto_config': True,
@@ -312,7 +329,7 @@ def check_settings(conf=CONF) -> None:
         conf.paths.cache_dir,
         str(Path(conf.paths.share_dir) / 'social'),
         browser_user_data,
-        conf.driver.cache_dir or str(Path(conf.paths.profile_dir) / 'drivers'),
+        _driver_cache_dir(conf),
     ]
     for path in directories:
         if path:
