@@ -43,7 +43,7 @@ fed to `ConfigOpts`.
 | `share_dir` | `$data_dir/share` | `HM_SHARE_DIR` | Shared data. |
 | `cache_dir` | `$share_dir/session` | `HM_DATA_CACHE_DIR` | Session cache. |
 | `profile_dir` | `$data_dir/profile` | `HM_PROFILE_DIR` | Holds `state.db` and `bus.json`. |
-| `config_dir` | `$app_dir/config` | `HM_CONFIG_DIR` | Writable configuration files. |
+| `config_dir` | `$data_dir/config` | `HM_CONFIG_DIR` | Writable configuration files. |
 | `input_http_dir` | `<LOCALAPPDATA>/HeroMiner/input-http` | `HM_INPUT_HTTP_DIR` | Local HTTP input transport. |
 | `log_file` | none | `HM_LOG_FILE` | Log file; empty disables file logging. |
 
@@ -135,15 +135,47 @@ writable file is authoritative. A save writes the file atomically, announces a
 `json` change and drops the matching `_CONFIG_CACHE` entry, so the next read
 comes from the file rather than a stale per-process cache.
 
-## JSON configuration files
+## Component configuration files
 
 Component configuration such as `main-lobby.json`, `shop.json` or `game.json`
-lives under `paths.config_dir`. For each name:
+lives under `paths.config_dir`. On first load of a name, a missing writable file
+is seeded from the bundled `config/default` copy. This applies to JSON and text
+files. An existing writable file takes precedence over the bundled default.
 
-1. The writable file is read first.
-2. If it does not exist, the bundled `config/default` copy is used.
+The extension selects the format: `.json` files are parsed as JSON, anything
+else is exposed as raw text under the `content` key. The `/configuration/` web
+API edits both kinds. Text saves use the envelope
+`{"content": "<text>", "format": "text"}`; unknown envelope keys are ignored.
+Resetting writes `{}` for JSON and an empty file for text, so the bundled
+default stays disabled until the writable file is removed.
+
+Existing writable files from an older `$app_dir/config` location are not moved
+automatically: copy them into `$data_dir/config` once, or set `HM_CONFIG_DIR` to
+keep using the old directory.
 
 Loading and listing component configuration do not access `state.db`.
+
+## Web configuration
+
+`/configuration/` opens **Runtime Values** by default. It shows the running
+application's effective values alongside the resolved defaults, environment
+variable names and restart scopes. Only hot options can be edited in the UI.
+Those edits take effect immediately and last until the process exits. The
+shared **Realtime Logs** panel shows the update and any component messages
+that pass the current logging level and bus logging settings.
+
+Use **Configuration Files** (`/configuration/?tab=files`) for persistent
+JSON and text edits. Dashboard, Heroes, Tasks and Configurations share one
+Socket.IO connection and log buffer during navigation. Hero create and edit
+open Bootstrap modals and support direct links and browser history.
+
+The web UI uses locally bundled Mithril 2.3.8, Bootstrap and Ace; no frontend
+build step is required. To run the local Chromium smoke test in PowerShell:
+
+```powershell
+$env:HM_RUN_WEB_SPA_TESTS = '1'
+python -m unittest tests.test_web_spa -v
+```
 
 Names are validated before any read or write: empty names, `.`/`..`, absolute
 paths, drive-qualified paths, separators, reserved Windows device names,

@@ -159,6 +159,50 @@ class BrowserCommandError(RuntimeError):
     """The worker handled the request but the browser operation failed."""
 
 
+class BrowserRetriesExhausted(BrowserCommandError):
+    """All attempts failed and the browser worker needs to be replaced."""
+
+
+def browser_processes(binary_location):
+    """Find every process running the configured browser executable."""
+    if not binary_location:
+        return
+    binary = os.path.normcase(os.path.realpath(binary_location))
+    for proc in psutil.process_iter(['name']):
+        if os.path.normcase(proc.info['name'] or '') != os.path.basename(binary):
+            continue
+        try:
+            if os.path.normcase(os.path.realpath(proc.exe())) == binary:
+                yield proc
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+
+def terminate_processes(processes, timeout=5):
+    if not processes:
+        return
+    log.warning('Closing browser processes after retry exhaustion: %s', sorted(p.pid for p in processes))
+    for proc in processes:
+        try:
+            proc.terminate()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            log.warning('Cannot terminate browser process %s', proc.pid)
+    _, alive = psutil.wait_procs(processes, timeout=timeout)
+    for proc in alive:
+        try:
+            proc.kill()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            log.warning('Cannot kill browser process %s', proc.pid)
+    if alive:
+        _, remaining = psutil.wait_procs(alive, timeout=timeout)
+        if remaining:
+            log.error('Browser processes still running: %s', sorted(p.pid for p in remaining))
+
+
 class BrowserClient:
     def __init__(self):
         super().__init__()
@@ -167,6 +211,7 @@ class BrowserClient:
         self._lifecycle = threading.RLock()
         self._commands = self._stop_event = self._browser_identity = None
         self._worker_revision = -1
+        self._worker_browser_binary = None
         self._config_stale = False
         config_manager.subscribe(self._on_config_change)
 
@@ -205,6 +250,7 @@ class BrowserClient:
         try:
             self.selenium_worker.start()
             self._worker_revision = config['revision']
+            self._worker_browser_binary = config['values']['browser.binary']
         except Exception:
             self.selenium_worker = None
             self._close_worker_channel()
@@ -243,6 +289,8 @@ class BrowserClient:
                         if reply['id'] != request_id:
                             raise ConnectionError('Mismatched Selenium response')
                         if not reply['ok']:
+                            if reply.get('retries_exhausted'):
+                                self._recover_exhausted_worker(worker)
                             raise BrowserCommandError(f"{command}: {reply['error']}")
                         return reply['value']
                     if not worker.is_alive():
@@ -255,6 +303,29 @@ class BrowserClient:
                 with self._lifecycle:
                     if self.selenium_worker is None:
                         self._close_worker_channel()
+
+    def _recover_exhausted_worker(self, worker):
+        # request() holds _requests so nothing can spawn until cleanup is done.
+        with self._lifecycle:
+            if self.selenium_worker is not worker:
+                return
+            processes = set()
+            # A failed WebDriver constructor may never register its child PIDs.
+            try:
+                root = psutil.Process(worker.pid)
+                if root.ppid() == os.getpid():
+                    processes.update(root.children(recursive=True))
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            try:
+                self.stop_chromium()
+            except (RuntimeError, psutil.Error, OSError):
+                log.exception('Failed to stop the exhausted Selenium worker')
+            try:
+                processes.update(browser_processes(self._worker_browser_binary))
+                terminate_processes(processes)
+            except (psutil.Error, OSError):
+                log.exception('Failed to reap browser processes after retry exhaustion')
 
     def _sync_worker_config(self, channel):
         revision = config_manager.revision

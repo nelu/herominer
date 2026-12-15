@@ -278,6 +278,34 @@ class ZeroMQAsyncArchitectureTests(unittest.TestCase):
         self.assertIs(drv.selenium_worker, worker)
         self.assertTrue(log_seen.wait(2))
 
+    def test_stats_retry_exhaustion_stops_worker_and_respawns_on_next_request(self):
+        # A missing explicit driver fails before a real browser can start.
+        self.enterContext(config_overrides(browser__chromedriver=str(self.root / 'missing.exe')))
+        drv = DriverInterface()
+        self.addCleanup(config_manager.unsubscribe, drv._on_config_change)
+        self.addCleanup(drv.stop_chromium)
+        self.assertIsNone(drv.request('fetch_stats', timeout=20, max_retries=0))
+        worker = drv.selenium_worker
+
+        # Verify recovery without touching any real, manually opened windows.
+        browser = Mock(pid=1234)
+        orphaned_driver = Mock(pid=1235)
+        with patch('hm.driver.browser_processes', return_value=[browser]) as scan, \
+             patch('hm.driver.terminate_processes') as terminate, \
+             patch('hm.driver.psutil.Process') as process:
+            process.return_value.ppid.return_value = os.getpid()
+            process.return_value.children.return_value = [orphaned_driver]
+            with self.assertRaisesRegex(BrowserCommandError, 'after 2 attempts'):
+                drv.request('fetch_stats', timeout=20, max_retries=2)
+        scan.assert_called_once_with(CONF.browser.binary)
+        terminate.assert_called_once_with({browser, orphaned_driver})
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(drv.selenium_worker)
+
+        self.assertIsNone(drv.request('fetch_stats', timeout=20, max_retries=0))
+        self.assertIsNot(drv.selenium_worker, worker)
+        self.assertTrue(drv.selenium_worker.is_alive())
+
 
 if __name__ == "__main__":
     unittest.main()

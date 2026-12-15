@@ -42,4 +42,4 @@ package-dir = {"" = "src", "hm._defaults" = "config/default"}
 
 [tool.setuptools.package-data]
 "hm._defaults" = ["*.json", "heroes-grow-list"]
-"hm.web" = ["static/*", "static/css/*", "static/js/*", "templates/*"]
+"hm.web" = ["static/*", "static/css/*", "static/css/fonts/*", "static/js/*", "templates/*"]

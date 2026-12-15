@@ -22,6 +22,8 @@ config/*.pfx
 config/sfx_builder.conf
 /config/*.json
 /config/heroes-grow-list
+/data/config/
+/data/browser/
 data/drivers/
 data/*.7z
 data/*.rar

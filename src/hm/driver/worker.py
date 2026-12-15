@@ -4,7 +4,7 @@ import json
 from ..config.opts import CONF
 from ..config.runtime import config_manager
 from ..utils.log import logger
-from . import BrowserSession
+from . import BrowserRetriesExhausted, BrowserSession
 from .collector import collect_bonus_links
 
 log = logger(__name__)
@@ -95,6 +95,8 @@ def run_worker(channel, stop, identity, ingest_ep, config_values=None,
             except Exception as exc:
                 log.exception('Browser command failed: %s', request['command'])
                 reply.update(ok=False, error=f'{type(exc).__name__}: {exc}')
+                if isinstance(exc, BrowserRetriesExhausted):
+                    reply['retries_exhausted'] = True
             channel.send(reply)
     except (BrokenPipeError, EOFError):
         pass  # The parent disconnected.

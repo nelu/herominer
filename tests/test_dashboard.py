@@ -17,6 +17,7 @@ class DashboardTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.db_path = root / 'profile' / 'state.db'
         self.enterContext(config_overrides(paths__profile_dir=str(self.db_path.parent),
+                                          paths__config_dir=str(root / 'config'),
                                           paths__input_http_dir=str(root / 'runs')))
         self.addCleanup(store.reset_connections)
         self.client = WebServer().app.test_client()
@@ -24,15 +25,29 @@ class DashboardTests(unittest.TestCase):
     def snapshot(self):
         return self.client.get('/api/v1/dashboard/status')
 
-    def test_dashboard_subscribes_and_keeps_tasks_navigation(self):
+    def test_management_routes_serve_the_same_shell(self):
         page = self.client.get('/').get_data(as_text=True)
-        for label in ('Player Overview', 'Gold', 'Energy', 'Mail', 'Special Events', 'Season Events'):
-            self.assertIn(label, page)
-        self.assertIn('dashboard_subscribe', page)
-        self.assertIn('driver_command', page)
-        self.assertNotIn('/api/v1/dashboard/status', page)
-        self.assertIn('href="/tasks/"', page)
-        self.assertNotIn('Tasks Overview', page)
+        self.assertIn('src="/static/js/spa.js"', page)
+        self.assertNotIn('jquery', page)
+        for route in ('/heroes/', '/heroes/edit/aidan', '/heroes/create', '/tasks/', '/configuration/'):
+            self.assertEqual(self.client.get(route).get_data(as_text=True), page)
+        for route in ('/heroes/', '/tasks/', '/configuration/'):
+            self.assertTrue(self.client.get(route, headers={'Accept': 'application/json'}).is_json)
+
+    def test_hero_editor_persists_a_new_hero_without_fetching_game_stats(self):
+        from hm.game import game_stats
+        with patch.object(game_stats, 'update_stats', side_effect=AssertionError('unexpected game browser fetch')):
+            data = {'name': 'Fixture Hero', 'id': 10001}
+            result = self.client.post('/heroes/', json=data)
+            self.assertEqual(result.status_code, 201)
+            self.assertEqual(result.get_json()['id'], 'fixture-hero')
+            self.assertEqual(self.client.post('/heroes/', json=data).status_code, 409)
+            heroes = self.client.get('/heroes/', headers={'Accept': 'application/json'}).get_json()
+            self.assertIn('fixture-hero', heroes)
+            self.assertEqual(self.client.put('/heroes/fixture-hero', json={'level': 12}).status_code, 200)
+            self.assertEqual(self.client.get('/heroes/fixture-hero').get_json()['level'], 12)
+            self.assertEqual(self.client.delete('/heroes/fixture-hero').status_code, 200)
+            self.assertEqual(self.client.get('/heroes/fixture-hero').status_code, 404)
 
     def test_fresh_profile_snapshot_does_not_initialize_storage_or_playback(self):
         with patch.object(playback, 'begin', side_effect=AssertionError('unexpected playback')):

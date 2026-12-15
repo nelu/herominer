@@ -2,19 +2,22 @@ from collections import deque
 import threading
 import time
 
-from flask_socketio import SocketIO, join_room
+from flask_socketio import SocketIO, join_room, leave_room
 from flask import request
 from werkzeug.serving import make_server
 
 from . import WebServer
 from .live_dashboard import LiveDashboard
 from .tasks.routes import task_snapshot
+from ..config.runtime import JSON_GROUP, config_manager
+from ..config.signals import config_changed
 from ..jobs import task_changed
 from ..utils.bus import bus
 
 
 class SocketIOWebServer(WebServer):
     _task_room = 'scheduled-tasks'
+    _config_room = 'configuration'
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -31,6 +34,8 @@ class SocketIOWebServer(WebServer):
         self._closed = False
         self._task_lock = threading.Lock()
         self._task_clients = set()
+        self._config_lock = threading.Lock()
+        self._config_clients = set()
         self.on_failure = None
 
         self._register_socketio_handlers()
@@ -49,14 +54,46 @@ class SocketIOWebServer(WebServer):
                 self._task_clients.add(request.sid)
                 self.socketio.emit('tasks_snapshot', task_snapshot(), to=request.sid)
 
+        @self.socketio.on('tasks_unsubscribe')
+        def on_tasks_unsubscribe():
+            with self._task_lock:
+                leave_room(self._task_room)
+                self._task_clients.discard(request.sid)
+
+        @self.socketio.on('configuration_subscribe')
+        def on_configuration_subscribe():
+            with self._config_lock:
+                if self._stop_event.is_set():
+                    return
+                join_room(self._config_room)
+                self._config_clients.add(request.sid)
+                self.socketio.emit('configuration_snapshot', config_manager.describe(), to=request.sid)
+
+        @self.socketio.on('configuration_unsubscribe')
+        def on_configuration_unsubscribe():
+            with self._config_lock:
+                leave_room(self._config_room)
+                self._config_clients.discard(request.sid)
+
         @self.socketio.on('disconnect')
         def on_disconnect(reason=None):
             self.dashboard.disconnect(request.sid)
             with self._task_lock:
                 self._task_clients.discard(request.sid)
+            with self._config_lock:
+                self._config_clients.discard(request.sid)
             print("WebSocket client disconnected")
 
         task_changed.connect(self._on_task_changed, weak=False)
+        config_changed.connect(self._on_config_changed, weak=False)
+
+    def _on_config_changed(self, _sender, changes=(), **_kwargs):
+        with self._config_lock:
+            if not self._config_clients or self._stop_event.is_set():
+                return
+            self.socketio.emit('configuration_snapshot', config_manager.describe(), to=self._config_room)
+            if any(change.get('group') == JSON_GROUP for change in changes):
+                self.socketio.emit('configuration_files_changed', to=self._config_room)
 
     def _on_task_changed(self, _sender, **_kwargs):
         with self._task_lock:
@@ -149,6 +186,7 @@ class SocketIOWebServer(WebServer):
             bus.unsubscribe('event.dashboard_changed', self.dashboard.notify)
             self._subscribed = False
         task_changed.disconnect(self._on_task_changed)
+        config_changed.disconnect(self._on_config_changed)
         if self._server_thread and self._server_thread.is_alive():
             self._server_thread.join()
         if server is not None:

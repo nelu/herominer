@@ -3,7 +3,7 @@ import threading
 import time
 
 from flask import request
-from flask_socketio import join_room
+from flask_socketio import join_room, leave_room
 from psutil import Error as ProcessError
 
 from ..driver.control import DriverControl
@@ -23,6 +23,7 @@ class LiveDashboard:
         self.closed = False
         self.last = {}
         self.io.on_event('dashboard_subscribe', self.subscribe)
+        self.io.on_event('dashboard_unsubscribe', self.unsubscribe)
         self.io.on_event('driver_command', self.command)
 
     def subscribe(self):
@@ -41,6 +42,11 @@ class LiveDashboard:
             self.clients.discard(sid)
             if not self.clients:
                 self.changed.set()
+
+    def unsubscribe(self):
+        with self.lock:
+            leave_room(self.room)
+            self.disconnect(request.sid)
 
     def notify(self, _topic=None, _data=None):
         self.changed.set()

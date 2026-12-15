@@ -61,7 +61,7 @@ _OPTS = {
                    help='Session cache directory. Env: HM_DATA_CACHE_DIR.'),
          cfg.StrOpt('profile_dir', default='$data_dir/profile',
                     help='Runtime profile holding state.db and bus.json. Env: HM_PROFILE_DIR.'),
-        cfg.StrOpt('config_dir', default='$app_dir/config',
+        cfg.StrOpt('config_dir', default='$data_dir/config',
                    help='Writable configuration directory. Env: HM_CONFIG_DIR.'),
         cfg.StrOpt('input_http_dir', default=str(Path(_DEFAULT_LOCAL_APP_DATA) / 'HeroMiner' / 'input-http'),
                    help='Root for the local HTTP input transport. Env: HM_INPUT_HTTP_DIR.'),
@@ -254,6 +254,21 @@ def snapshot(conf=CONF) -> dict:
     return values
 
 
+def describe_options(conf=CONF) -> list[dict]:
+    """Describe effective settings and defaults resolved without overrides."""
+    register_options(conf)
+    defaults = cfg.ConfigOpts()
+    register_options(defaults)
+    return [
+        {'group': group.name, 'name': opt.name,
+         'value': _get(conf, group, opt.name), 'default': _get(defaults, group, opt.name),
+         'env': env_name(group.name, opt.name),
+         'type': ('boolean' if isinstance(opt, cfg.BoolOpt) else
+                  'integer' if isinstance(opt, cfg.IntOpt) else 'string')}
+        for group, opt in _registered()
+    ]
+
+
 def apply_snapshot(values: dict, conf=CONF) -> None:
     """Apply a snapshot in a freshly spawned child before any consumer imports."""
     register_options(conf)
@@ -293,6 +308,7 @@ def check_settings(conf=CONF) -> None:
     directories = [
         conf.paths.profile_dir,
         conf.paths.data_dir,
+        conf.paths.config_dir,
         conf.paths.cache_dir,
         str(Path(conf.paths.share_dir) / 'social'),
         browser_user_data,

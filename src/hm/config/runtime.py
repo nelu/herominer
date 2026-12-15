@@ -172,6 +172,15 @@ class ConfigManager:
                 'values': opts.snapshot(),
             }
 
+    def describe(self) -> dict:
+        """Return the runtime snapshot with option metadata for the web UI."""
+        with self._lock:
+            settings = opts.describe_options()
+            for entry in settings:
+                scope = self.restart_scope(entry['group'], entry['name'])
+                entry.update(hot=scope is None, restart=scope)
+            return {**self.snapshot(), 'options': settings}
+
     def update(self, group: str | None, name: str, value: Any, source: str = 'runtime') -> dict:
         """Apply a runtime override and publish it.
 

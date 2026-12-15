@@ -5,7 +5,9 @@ from pathlib import Path
 
 from hm import jobs
 from hm.config.opts import CONF
-from hm.driver.config import ConfigNameError, JSONConfig, config_file
+from hm.config.runtime import config_manager
+from hm.driver.config import (ConfigNameError, JSONConfig, config_file,
+                              resolve_config_name)
 from hm.tasks import helper
 from hm.utils import store
 from tests.config_helpers import config_overrides
@@ -33,6 +35,11 @@ class ConfigFileTests(unittest.TestCase):
         path = config_file('game.json')
         self.assertEqual(path.parent, Path(CONF.paths.config_dir).resolve())
         self.assertEqual(path.name, 'game.json')
+
+    def test_resolves_existing_text_name_and_defaults_bare_names_to_json(self):
+        self.assertEqual(resolve_config_name('heroes-grow-list'), 'heroes-grow-list')
+        self.assertEqual(resolve_config_name('game'), 'game.json')
+        self.assertEqual(resolve_config_name('game.json'), 'game.json')
 
 
 class ConfigRouteTests(unittest.TestCase):
@@ -92,6 +99,76 @@ class ConfigRouteTests(unittest.TestCase):
         response = self.client.put('/configuration/game.json', json=data)
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(JSONConfig('game.json'), data)
+
+    def test_text_config_is_read_and_written(self):
+        from hm.config import paths
+        original = (paths.DEFAULT_CONFIG_DIR / 'heroes-grow-list').read_text(encoding='utf-8')
+
+        response = self.client.get('/configuration/heroes-grow-list')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json(), {'content': original})
+
+        response = self.client.put('/configuration/heroes-grow-list',
+                                   json={'content': 'elmir\n', 'format': 'text', 'extra': 1})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual((self.config_dir / 'heroes-grow-list').read_text(encoding='utf-8'),
+                         'elmir\n')
+        self.assertEqual(self.client.get('/configuration/heroes-grow-list').get_json(),
+                         {'content': 'elmir\n'})
+
+    def test_text_config_rejects_non_text_format(self):
+        response = self.client.put('/configuration/heroes-grow-list',
+                                   json={'content': 'x', 'format': 'json'})
+        self.assertEqual(response.status_code, 400, response.get_json())
+
+    def test_delete_resets_text_config_to_an_empty_file(self):
+        response = self.client.delete('/configuration/heroes-grow-list')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual((self.config_dir / 'heroes-grow-list').read_text(encoding='utf-8'), '')
+        self.assertEqual(self.client.get('/configuration/heroes-grow-list').get_json(),
+                         {'content': ''})
+
+    def test_create_rejects_non_json_name(self):
+        response = self.client.post('/configuration/',
+                                    json={'name': 'heroes-grow-list', 'content': {}})
+        self.assertEqual(response.status_code, 400, response.get_json())
+
+    def test_runtime_snapshot_has_resolved_current_and_default_values(self):
+        from hm.config import paths
+
+        response = self.client.get('/configuration/runtime')
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        snapshot = response.get_json()
+        self.assertEqual(set(snapshot), {'revision', 'hot', 'values', 'options'})
+        options = {(item['group'], item['name']): item for item in snapshot['options']}
+        setting = options['paths', 'config_dir']
+        self.assertEqual(Path(setting['value']), self.config_dir)
+        self.assertEqual(Path(setting['default']), paths.get_app_dir() / 'data' / 'config')
+        self.assertEqual(setting['env'], 'HM_CONFIG_DIR')
+        self.assertEqual(setting['restart'], 'app')
+        self.assertEqual(options['browser', 'binary']['restart'], 'worker')
+        self.assertTrue(options['game', 'url']['hot'])
+
+    def test_runtime_pushes_to_subscribers_only_and_unsubscribes(self):
+        from hm.web.websocket_server import SocketIOWebServer
+        self.enterContext(config_overrides(game__url='https://before.example/'))
+        server = SocketIOWebServer()
+        self.addCleanup(server.stop)
+        subscribed = server.socketio.test_client(server.app)
+        other = server.socketio.test_client(server.app)
+
+        def values():
+            return [event['args'][0]['values']['game.url'] for event in subscribed.get_received()
+                    if event['name'] == 'configuration_snapshot']
+
+        subscribed.emit('configuration_subscribe')
+        self.assertEqual(values(), ['https://before.example/'])
+        self.client.put('/configuration/runtime', json={'group': 'game', 'name': 'url', 'value': 'https://after.example/'})
+        self.assertEqual(values(), ['https://after.example/'])
+        self.assertEqual(other.get_received(), [])
+        subscribed.emit('configuration_unsubscribe')
+        config_manager.update('game', 'url', 'https://later.example/')
+        self.assertEqual(values(), [])
 
     def test_default_catalog_configs_pass_validation(self):
         from hm.config import paths

@@ -27,7 +27,7 @@ class ConfigDefaultsTest(unittest.TestCase):
         config = JSONConfig(name)
         self.assertEqual(config, json.loads(original))
         writable = self.overrides / name
-        self.assertFalse(writable.exists())
+        self.assertEqual(writable.read_bytes(), original)
 
         config['test_setting'] = 'updated'
         self.assertEqual(json.loads(writable.read_text(encoding='utf-8')), config)
@@ -37,12 +37,24 @@ class ConfigDefaultsTest(unittest.TestCase):
         self.overrides.mkdir()
         (self.overrides / 'game.json').write_text('{"source": "file"}', encoding='utf-8')
         self.assertEqual(JSONConfig('game.json'), {'source': 'file'})
+        self.assertEqual(json.loads((self.overrides / 'game.json').read_text(encoding='utf-8')),
+                         {'source': 'file'})
 
-    def test_loads_text_default_without_creating_a_writable_copy(self):
+    def test_loads_text_default_and_seeds_writable_copy(self):
         name = 'heroes-grow-list'
         original = (paths.DEFAULT_CONFIG_DIR / name).read_text(encoding='utf-8')
         self.assertEqual(JSONConfig(name)['content'], original)
-        self.assertFalse((self.overrides / name).exists())
+        self.assertEqual((self.overrides / name).read_text(encoding='utf-8'), original)
+        self.assertEqual((paths.DEFAULT_CONFIG_DIR / name).read_text(encoding='utf-8'), original)
+
+    def test_seeds_every_default_file_byte_identical(self):
+        defaults = sorted(path for path in paths.DEFAULT_CONFIG_DIR.iterdir() if path.is_file())
+        for path in defaults:
+            with self.subTest(name=path.name):
+                JSONConfig(path.name)
+        for path in defaults:
+            with self.subTest(name=path.name):
+                self.assertEqual((self.overrides / path.name).read_bytes(), path.read_bytes())
 
     def test_config_changed_invalidates_cached_json_config(self):
         name = 'game.json'

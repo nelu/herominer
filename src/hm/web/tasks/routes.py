@@ -56,7 +56,7 @@ def task_snapshot(task_id=None):
 @task_api.route("/", methods=["GET"])
 def list_tasks():
     if request.headers.get('Accept') != 'application/json':
-        return render_template("list_tasks.html")
+        return render_template('base.html')
 
     return jsonify(task_snapshot())
 

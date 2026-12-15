@@ -1,0 +1,33 @@
+.log-output {
+    height: 15rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.editor-host { height: min(45vh, 26rem); }
+.runtime-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+summary { cursor: pointer; }
+
+.main-nav .nav-link {
+    font-weight: 500;
+    color: var(--bs-gray-700);
+    border-radius: 0;
+    padding: 0.8rem 1.5rem;
+}
+
+.main-nav .nav-link.active {
+    color: var(--bs-primary);
+    border-bottom: 3px solid var(--bs-primary);
+    font-weight: 600;
+}
+
+.main-nav .nav-link:hover:not(.active) {
+    color: var(--bs-primary);
+    border-bottom: 3px solid var(--bs-border-color);
+}
+
+.status-indicator {
+    width: 0.75rem;
+    height: 0.75rem;
+}

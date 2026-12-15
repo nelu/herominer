@@ -3,16 +3,17 @@ from flask import request, jsonify, render_template
 from ...config.runtime import (ConfigRestartRequired, ConfigUnknownOption,
                                config_manager)
 from ...driver.config import (ConfigNameError, JSONConfig, config_file,
-                              config_names)
+                              config_names, resolve_config_name)
 from ...tasks.catalog import validate_config
+from ...utils.log import logger
 from . import config_api
 
+log = logger(__name__)
 
 def _target(raw):
     if not isinstance(raw, str) or not raw.strip():
         raise ConfigNameError('A configuration name is required')
-    name = raw if raw.endswith('.json') else f'{raw}.json'
-    return config_file(name)
+    return config_file(resolve_config_name(raw))
 
 
 def _reject_name(exc):
@@ -29,7 +30,7 @@ def list_configs():
             except (ConfigNameError, OSError):
                 continue
         return jsonify(configs)
-    return render_template('list_configs.html')
+    return render_template('base.html')
 
 
 @config_api.route('/', methods=['POST'])
@@ -40,6 +41,8 @@ def create_config():
     except ConfigNameError as exc:
         return _reject_name(exc)
 
+    if path.suffix.lower() != '.json':
+        return jsonify({'error': 'Only JSON configurations can be created'}), 400
     content = data.get('content', {})
     if not isinstance(content, dict):
         return jsonify({'error': 'Configuration content must be a JSON object'}), 400
@@ -62,7 +65,7 @@ def create_config():
 
 @config_api.route('/runtime', methods=['GET'])
 def get_runtime_config():
-    return jsonify(config_manager.snapshot())
+    return jsonify(config_manager.describe()), 200, {'Cache-Control': 'no-store'}
 
 
 @config_api.route('/runtime', methods=['PUT'])
@@ -83,6 +86,9 @@ def update_runtime_config():
         return jsonify({'error': str(exc)}), 400
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
+    change = result['changes'][0]
+    log.info('Runtime configuration updated: %s.%s (revision %s)',
+             change['group'], change['name'], result['revision'])
     return jsonify(result)
 
 
@@ -102,6 +108,9 @@ def update_config(name):
     except ConfigNameError as exc:
         return _reject_name(exc)
 
+    if path.suffix.lower() != '.json':
+        return _update_text_config(path)
+
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Configuration content must be a JSON object'}), 400
@@ -114,6 +123,26 @@ def update_config(name):
         cfg = JSONConfig(path.name)
         cfg.clear()
         cfg.update(data)
+        cfg.save()
+        return jsonify({'message': f'{path.name} updated', 'data': dict(cfg)})
+    except Exception as exc:
+        return jsonify({'error': str(exc)}), 500
+
+
+def _update_text_config(path):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {'content': request.get_data(as_text=True)}
+    if data.get('format', 'text') != 'text':
+        return jsonify({'error': 'Only text format is supported for this file'}), 400
+    text = data.get('content')
+    if not isinstance(text, str):
+        return jsonify({'error': 'Text content must be a string'}), 400
+
+    try:
+        cfg = JSONConfig(path.name)
+        cfg.clear()
+        cfg.update({'content': text})
         cfg.save()
         return jsonify({'message': f'{path.name} updated', 'data': dict(cfg)})
     except Exception as exc:

@@ -45,7 +45,7 @@ class Hero(StatusData):
 
     has_lvl_increase = None
 
-    def __init__(self, name, data):
+    def __init__(self, name, data, *, cached_only=False):
         super().__init__()
         self._data = data
         self._slug = name
@@ -63,13 +63,15 @@ class Hero(StatusData):
 
         self.evolution = HeroEvolution(self)
 
-        hero_game_stats = game_stats.heroes_stats(self.id)
+        hero_game_stats = (game_stats.heroes_stats(self.id, cached_only=True) if cached_only
+                           else game_stats.heroes_stats(self.id))
         if hero_game_stats:
             self.update_from_api(hero_game_stats)
-        else:
+        elif not cached_only or self.status is None:
             self.status = 'not-available'
 
-        self.save()
+        if not cached_only:
+            self.save()
 
     # $1 - item ;  ex: rufus
     def has_max_evolve(self):

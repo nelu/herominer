@@ -74,6 +74,15 @@ def config_file(name: str) -> Path:
     return path
 
 
+def resolve_config_name(name: str) -> str:
+    """Return ``name`` when it is visible as-is, else the ``.json`` variant."""
+    if name.endswith('.json'):
+        return name
+    if config_file(name).exists() or (Path(paths.DEFAULT_CONFIG_DIR) / name).is_file():
+        return name
+    return f'{name}.json'
+
+
 def config_names() -> list[str]:
     """Return every configuration file visible to the application."""
     names: set[str] = set()
@@ -81,6 +90,29 @@ def config_names() -> list[str]:
         if base.is_dir():
             names.update(path.name for path in base.iterdir() if path.is_file())
     return sorted(names)
+
+
+def _seed_working_copy(source: Path, target: Path) -> None:
+    """Install a bundled default into the writable directory without clobbering."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(source.read_bytes())
+            file.flush()
+            os.fsync(file.fileno())
+        try:
+            os.link(temp_path, target)
+        except FileExistsError:
+            pass
+        except OSError:
+            if not target.exists():
+                os.replace(temp_path, target)
+    finally:
+        try:
+            os.unlink(temp_path)
+        except FileNotFoundError:
+            pass
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -113,6 +145,17 @@ class JSONConfig(dict):
         self.store_key = os.path.basename(file_name)
         self._load_config()
 
+    def _ensure_working_copy(self) -> None:
+        """Seed the writable file from the bundled default on first load."""
+        if os.path.exists(self.file_path):
+            return
+        default_path = Path(self.default_file_path)
+        if not default_path.is_file():
+            return
+        with _CONFIG_CACHE_LOCK:
+            if not os.path.exists(self.file_path):
+                _seed_working_copy(default_path, Path(self.file_path))
+
     def _load_config(self):
         ckey = _cache_key(self.store_key)
         with _CONFIG_CACHE_LOCK:
@@ -120,6 +163,8 @@ class JSONConfig(dict):
             if cached is not None:
                 self.update(copy.deepcopy(cached))
                 return
+
+        self._ensure_working_copy()
 
         source_path = None
         if os.path.exists(self.file_path):

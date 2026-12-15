@@ -30,7 +30,7 @@ class WebServer:
     def register_routes(self):
         @self.app.route("/")
         def index():
-            return render_template("main.html")
+            return render_template('base.html')
             
         @self.app.route("/static/<path:filename>")
         def serve_static(filename):

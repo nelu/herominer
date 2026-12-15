@@ -25,6 +25,8 @@ class PrecedenceTests(unittest.TestCase):
             self.assertEqual(opts._get(self.conf, opts.PATHS, 'data_dir'), str(self.root / 'env'))
             self.assertEqual(Path(opts._get(self.conf, opts.PATHS, 'profile_dir')),
                              self.root / 'env' / 'profile')
+            self.assertEqual(Path(opts._get(self.conf, opts.PATHS, 'config_dir')),
+                             self.root / 'env' / 'config')
 
             opts.load_config({'data_dir': str(self.root / 'cli')}, conf=self.conf)
             self.assertEqual(opts._get(self.conf, opts.PATHS, 'data_dir'), str(self.root / 'cli'))

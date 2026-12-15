@@ -2,6 +2,13 @@
 
 The dashboard and scheduled tasks share `hm.driver.player`. Its `request` method runs a named operation on the Selenium worker, one at a time. The worker keeps the browser alive between operations. `None`, `False`, and `[]` are valid results; a handled error raises `BrowserCommandError`. A transport failure or timeout ends the session. Stop can interrupt an in-flight browser operation.
 
+When `fetch_stats` exhausts its retries, it raises `BrowserCommandError` and stops
+the Selenium worker. Recovery also closes all processes running the configured
+browser executable, including manually opened windows, and reaps leftover worker
+children. The next request starts a new worker. The project `.env` uses
+`data/browser` for the development browser profile and `data/browser/drivers`
+for the driver download cache.
+
 To collect bonus links from the active tab:
 
 ```python
