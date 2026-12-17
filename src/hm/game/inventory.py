@@ -2,7 +2,7 @@
 from ..driver import player as driver, JSONConfig
 from .heroes.stats import StatusData
 from ..utils.log import logger
-from .lobby import back_to_lobby
+from .city import back_to_lobby
 from . import open_game
 
 log = logger(__name__)
@@ -37,7 +37,7 @@ class ItemsInventory(StatusData):
 
 def check_inventory():
     log.info("check_inventory: for usable items")
-    r = open_game() and driver.start("lobby/inventory-open-usable-items")
+    r = open_game() and driver.start("city/inventory-open-usable-items")
     back_to_lobby()
     return r
 

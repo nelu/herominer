@@ -12,7 +12,7 @@ DATA = daily()
 def play_arena(arena_name):
     log.info(f"play_arena {arena_name} - checking for battles")
     # 120 secs x 3 battles
-    o = open_game() and driver.play_action(f"lobby/arena/{arena_name}-play", timeout=400)
+    o = open_game() and driver.play_action(f"city/arena/{arena_name}-play", timeout=400)
 
     back_to_lobby()
     return o

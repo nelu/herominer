@@ -4,7 +4,7 @@ require_integration()
 
 import unittest
 
-from hm.game.lobby import menus
+from hm.game.city import menus
 
 
 class MyTestCase(unittest.TestCase):

@@ -1,4 +1,4 @@
-from ..lobby import Menus, back_to_lobby
+from ..city import Menus, back_to_lobby
 from ... import game
 from ...driver import JSONConfig, player as driver
 

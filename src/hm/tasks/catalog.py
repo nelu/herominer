@@ -185,12 +185,12 @@ def validate_config(name: str, data) -> None:
             raise ValueError('"tasks" must be a JSON object')
         for task_name, task in tasks.items():
             _validate_task(f'{name}:{task_name}', task)
-    if name == 'shop.json' and data.get('lobby_shop') is not None:
-        shops = data.get('lobby_shop')
+    if name == 'shop.json' and data.get('city_shop') is not None:
+        shops = data.get('city_shop')
         if not isinstance(shops, dict):
-            raise ValueError('"lobby_shop" must be a JSON object')
+            raise ValueError('"city_shop" must be a JSON object')
         for shop_name, shop in shops.items():
-            _validate_task(f'{name}:lobby_shop.{shop_name}', shop)
+            _validate_task(f'{name}:city_shop.{shop_name}', shop)
 
 
 def _specs_from(tasks, source: str) -> list[TaskSpec]:
@@ -210,10 +210,10 @@ def _component_configs():
     from ..game.grow import config as grow_config
     from ..game.chat import config as chat_config
     from ..game.social import config as social_config
-    from ..game.lobby import config as lobby_config
+    from ..game.city import config as city_config
 
     return [
-        ("main-lobby.json", lobby_config),
+        ("city-lobby.json", city_config),
         ("shop.json", None),
         ("heroes.json", heroes_config),
         ("guild.json", guild_config),
@@ -225,11 +225,11 @@ def _component_configs():
 
 
 def shop_specs(shop_conf) -> list[TaskSpec]:
-    """Return the generated ``lobby_shop.buy_items-<shop>`` jobs."""
-    shops = (shop_conf or {}).get("lobby_shop") or {}
+    """Return the generated ``city_shop.buy_items-<shop>`` jobs."""
+    shops = (shop_conf or {}).get("city_shop") or {}
     return [
         TaskSpec(
-            name=f"lobby_shop.buy_items-{shop_name}",
+            name=f"city_shop.buy_items-{shop_name}",
             function="game.shop.buy_items",
             args=(shop_name,),
             interval_seconds=interval_of(conf),

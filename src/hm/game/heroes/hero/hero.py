@@ -15,7 +15,7 @@ from .. import config
 from ....driver import player as driver
 from ....utils.session import daily
 from ....utils.log import logger
-from ...lobby import menus
+from ...city import menus
 from ..stats import StatusData
 from ... import set_view
 

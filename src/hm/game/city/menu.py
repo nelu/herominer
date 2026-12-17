@@ -29,7 +29,7 @@ class Menus:
         return config()
 
     def open_menu_notification(self, name):
-        """Returns True if lobby menu checks are needed."""
+        """Returns True if city menu checks are needed."""
         log.info(f"open_menu_notification: {name} - checking notification")
 
         return self.has_menu_notification(name) and self.open_menu(name)
@@ -38,24 +38,24 @@ class Menus:
         """Checks and processes a menu if it has a notification."""
         # coords = self.has_menu_notification(menu_name)
         # if coords:
-        #     o = self.open_menu(menu_name, coords) and driver.start(f"lobby/menu-{menu_name}")
+        #     o = self.open_menu(menu_name, coords) and driver.start(f"city/menu-{menu_name}")
         #     back_to_lobby()
         #     return o
         log.debug(f"process_menu: {menu_name}")
         r = False
 
-        o = self.open_menu(menu_name) and play_action(f"lobby/menu-{menu_name}", True)
+        o = self.open_menu(menu_name) and play_action(f"city/menu-{menu_name}", True)
         return o
 
         # if session.persist('menu-check.txt', f"{menu_name}"):
         #     if open_game():
-        #         r = driver.start(f"lobby/menu-notification-run")
+        #         r = driver.start(f"city/menu-notification-run")
         #         back_to_lobby()
         #         r or log.info(f"process_menu: {menu_name} menu has no notification")
 
     def open_menu(self, name):
         log.debug(f"open_menu: {name}")
-        r = (open_game() and self.set_menu_search(name).start("lobby/menu-open"))
+        r = (open_game() and self.set_menu_search(name).start("city/menu-open"))
 
         return r
 

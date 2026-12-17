@@ -25,7 +25,7 @@ def get_opened_chests(today=True):
 def open_chest():
     """Runs airship open chests."""
     log.info("Opening airship chests")
-    r = driver.start("lobby/airship/open-chests")
+    r = driver.start("city/airship/open-chests")
 
     # r and StatusData.increase_stats("airship-open-chests")
 
@@ -37,7 +37,6 @@ def open_chest():
 def check_expeditions():
     """Checks airship expeditions"""
     log.info("check_expeditions")
-    r = open_airship() and driver.start("lobby/airship/expeditions-check")
+    r = open_airship() and driver.start("city/airship/expeditions-check")
 
     return r
-

@@ -46,7 +46,7 @@ def collect_chests(count=1):
     # Attempt to advance tower levels
     for i in range(1, count):
         log.info(f"play_battles: Attempting round {i}/{count}.")
-        battle_result = driver.play_action("lobby/tower/play-battles")
+        battle_result = driver.play_action("city/tower/play-battles")
         battle_result and DATA.increment("tower-level")
         r.append(battle_result)
 
@@ -68,7 +68,7 @@ def run_tower():
         log.info("run_tower: Collecting points and checking battles.")
         set_level()
         log.debug("Tower: Collecting points")
-        open_game() and driver.play_action(f"lobby/tower/collect-points")
+        open_game() and driver.play_action(f"city/tower/collect-points")
         if not (is_disabled() or is_complete()):
             log.debug("Tower: Collecting chests")
             collect_chests(config()['battles_per_run'])

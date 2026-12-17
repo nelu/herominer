@@ -86,7 +86,7 @@ There are **22 `result daily` literals in 12 recordings**. `hm.result.daily` res
 | `status "guild-disabled" 1` | 1 | Matches the writer's set/key/value shape. Confirm the intended daily write. |
 | `hero-err not-available` or `hero-err {#get hero-err}` | 16 | Only key/value appear after expansion as intended by the text; confirm the set and whether the legacy `cli.exe` steps are enabled. |
 | `season_events "…"` | 3 | Confirm the destination set and preservation of the pipe-separated value. |
-| `tower-level …` or `tower-disabled …` | 2 | Compare the old `tower/collect-points.mrf` with the explicit `day -a status …` literals in `lobby/tower/collect-points.mrf`. |
+| `tower-level …` or `tower-disabled …` | 2 | Compare the old `tower/collect-points.mrf` with the explicit `day -a status …` literals in `city/tower/collect-points.mrf`. |
 
 ## Verify a deployment
 

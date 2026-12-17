@@ -16,7 +16,10 @@ from hm.utils import store
 class TasksTestCase(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(config_overrides(paths__profile_dir=str(self.root / 'profile')))
+        self.enterContext(config_overrides(
+            paths__profile_dir=str(self.root / 'profile'),
+            paths__config_dir=str(self.root / 'config'),
+        ))
         store.reset_connections()
         jobs.set_runner(None)
         helper.CONFIG.clear()
@@ -98,10 +101,10 @@ class TasksTestCase(unittest.TestCase):
         self.assertEqual(len(specs), 38)
         names = {spec.name for spec in specs}
         self.assertIn("play_guild/guild-war", names)
-        self.assertIn("lobby_shop.buy_items-town", names)
+        self.assertIn("city_shop.buy_items-town", names)
         social = [spec for spec in specs if spec.name == "game.social.check_bonus_links"]
         self.assertEqual([spec.source for spec in social], ["social.json"])
-        shop = next(spec for spec in specs if spec.name == "lobby_shop.buy_items-town")
+        shop = next(spec for spec in specs if spec.name == "city_shop.buy_items-town")
         self.assertEqual(shop.function, "game.shop.buy_items")
         self.assertEqual(shop.args, ("town",))
         helper.set_catalog(specs)
@@ -212,10 +215,10 @@ class TaskRoutesTestCase(unittest.TestCase):
         helper.set_catalog(specs)
         for spec in specs:
             runner.register(spec)
-        self.assertIn("lobby_shop.buy_items-town", helper.get_configured_tasks())
+        self.assertIn("city_shop.buy_items-town", helper.get_configured_tasks())
 
         data = json.loads((paths.DEFAULT_CONFIG_DIR / 'shop.json').read_text(encoding='utf-8'))
-        del data['lobby_shop']['town']
+        del data['city_shop']['town']
         config_dir = Path(CONF.paths.config_dir)
         config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / 'shop.json').write_text(json.dumps(data), encoding='utf-8')
@@ -223,15 +226,15 @@ class TaskRoutesTestCase(unittest.TestCase):
 
         scheduler._reload_catalog()
 
-        self.assertNotIn("lobby_shop.buy_items-town", helper.get_configured_tasks())
-        self.assertIsNone(store.get_task_schedule("lobby_shop.buy_items-town"))
+        self.assertNotIn("city_shop.buy_items-town", helper.get_configured_tasks())
+        self.assertIsNone(store.get_task_schedule("city_shop.buy_items-town"))
         self.assertEqual(len(helper.get_configured_tasks()), 37)
 
         restarted = jobs.JobRunner()
         self.addCleanup(jobs.set_runner, None)
         restarted.reconcile(component_specs())
-        self.assertNotIn("lobby_shop.buy_items-town", restarted._specs)
-        self.assertIsNone(store.get_task_schedule("lobby_shop.buy_items-town"))
+        self.assertNotIn("city_shop.buy_items-town", restarted._specs)
+        self.assertIsNone(store.get_task_schedule("city_shop.buy_items-town"))
 
 
 class TaskSnapshotTests(unittest.TestCase):
@@ -271,7 +274,7 @@ class TaskSnapshotTests(unittest.TestCase):
         specs = component_specs()
         self.runner.reconcile(specs)
         helper.set_catalog(specs)
-        name = 'lobby_shop.buy_items-town'
+        name = 'city_shop.buy_items-town'
         generation = self.runner._generations[name]
         job_id = self.runner._scheduled[name]
         first, second = self.subscribe(), self.subscribe()

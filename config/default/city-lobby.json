@@ -18,11 +18,11 @@
     "gifts"
   ],
   "tasks": {
-    "game.lobby.tower.run_tower": {
+    "game.city.tower.run_tower": {
       "interval": "1 hour"
     },
-    "game.lobby.arena.check_complete": {
-      "function": "game.lobby.arena.check_complete",
+    "game.city.arena.check_complete": {
+      "function": "game.city.arena.check_complete",
       "args": [
         [
           "grand-arena",
@@ -32,15 +32,15 @@
       "interval": "1 hour",
       "after": "01:00:00"
     },
-    "play_lobby/menu-outland": {
+    "play_city/menu-outland": {
       "interval": "2 hours",
       "after": "01:00:00",
-      "function": "game.lobby.run_if_notification",
+      "function": "game.city.run_if_notification",
       "args": [
         "outland"
       ]
     },
-    "game.lobby.check_menus": {
+    "game.city.check_menus": {
       "interval": "1 hour"
     }
   },

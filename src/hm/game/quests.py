@@ -1,11 +1,11 @@
 ﻿"""Handles completing daily and event quests with session storage"""
 from ..driver import JSONConfig
 from .guild.sanctuary import summon_pets, summon_count
-from .lobby import airship
+from .city import airship
 from .player import player_stats
 from ..utils.log import logger
 from ..utils.session import daily
-from .lobby import back_to_lobby
+from .city import back_to_lobby
 from .heroes.manager import instance
 
 D = daily()
@@ -157,6 +157,6 @@ def complete_daily_quests():
     # Enchant a hero glyph
     # increase_any_hero_glyph()
 
-    # Return to the main lobby
+    # Return to the city screen
     back_to_lobby()
 

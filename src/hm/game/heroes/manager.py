@@ -5,7 +5,7 @@ from py_linq import Enumerable
 from .hero.artifacts import Artifacts
 from .hero.hero import Hero
 from ..heroes.hero_data import HeroData
-from ..lobby import back_to_lobby
+from ..city import back_to_lobby
 from .. import  play_action
 from ...utils.log import logger
 from ...utils.session import daily

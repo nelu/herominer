@@ -144,7 +144,7 @@ comes from the file rather than a stale per-process cache.
 
 ## Component configuration files
 
-Component configuration such as `main-lobby.json`, `shop.json` or `game.json`
+Component configuration such as `city-lobby.json`, `shop.json` or `game.json`
 lives under `paths.config_dir`. On first load of a name, a missing writable file
 is seeded from the bundled `config/default` copy. This applies to JSON and text
 files. An existing writable file takes precedence over the bundled default.
@@ -192,7 +192,7 @@ control characters and `<>:"|?*` are rejected. `save()` uses a temporary file,
 Because tasks are derived from these files, `POST`/`PUT` on
 `/configuration/<name>.json` validates the task shape (dictionary entries,
 parseable positive intervals, dotted function names, list arguments, valid
-`at`/`before`/`after` times and `lobby_shop` entries) before writing. An invalid
+`at`/`before`/`after` times and `city_shop` entries) before writing. An invalid
 edit returns `400` and leaves the existing file untouched.
 
 ## Scheduled tasks

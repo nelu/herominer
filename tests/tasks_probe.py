@@ -26,7 +26,7 @@ import time
 
 
 SERIAL_SECONDS = 0.25
-SHOP_JOB = 'lobby_shop.buy_items-town'
+SHOP_JOB = 'city_shop.buy_items-town'
 FIXTURE_COUNT = 4
 
 
@@ -62,7 +62,7 @@ def main():
     config_dir = Path(CONF.paths.config_dir)
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / 'shop.json').write_text(json.dumps({
-        'lobby_shop': {
+        'city_shop': {
             'town': {'interval': '1 hour'},
             'shop2': {'interval': '1 hour'},
         },
@@ -148,7 +148,7 @@ def main():
         generation = runner._generations[SHOP_JOB]
         job_id = runner._scheduled[SHOP_JOB]
         response = http.put('/configuration/shop.json',
-                            json={'lobby_shop': {'shop2': {'interval': '1 hour'}}})
+                            json={'city_shop': {'shop2': {'interval': '1 hour'}}})
         assert response.status_code == 200, response.get_json()
         for client in (first, second):
             wait_snapshot(client, lambda snap: SHOP_JOB not in snap)

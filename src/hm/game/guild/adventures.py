@@ -5,7 +5,7 @@ from py_linq import Enumerable
 from ...driver import JSONConfig
 from ...utils.log import logger
 from ...utils.session import status, daily
-from ..lobby import back_to_lobby
+from ..city import back_to_lobby
 from .. import open_game, game_stats, play_action
 from .adventure import Adventure
 

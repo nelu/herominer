@@ -4,7 +4,7 @@ require_integration()
 
 import unittest
 
-from hm.game.lobby.outland import check_free
+from hm.game.city.outland import check_free
 
 class MyTestCase(unittest.TestCase):
 

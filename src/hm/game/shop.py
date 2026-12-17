@@ -15,7 +15,7 @@ def get_shop_coins(shop_name):
 def shop_config(shop_name=None):
     conf = JSONConfig('shop.json')
     if shop_name:
-        return conf and conf['lobby_shop'].get(shop_name)
+        return conf and conf['city_shop'].get(shop_name)
 
     return conf
 

@@ -1,5 +1,5 @@
 from .. import open_game, play_action
-from ..lobby import back_to_lobby
+from ..city import back_to_lobby
 from ...utils.log import logger
 from ...driver import player as driver, JSONConfig
 from ..heroes.stats import StatusData

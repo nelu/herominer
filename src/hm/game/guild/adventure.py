@@ -8,7 +8,7 @@ from ...utils.session import status
 
 from .. import open_game
 from ..chat import send_chat_msg
-from ..lobby import back_to_lobby
+from ..city import back_to_lobby
 
 log = logger(__name__)
 d = status()
@@ -46,7 +46,7 @@ class Adventure:
 
     @staticmethod
     def create_adventure(adv=None):
-        """Start an adventure level from the main lobby screen"""
+        """Start an adventure level from the city screen"""
         log.info(f"start_adventure: {adv.adventure_id}")
         # driver.to_clipboard(update_stats and "update" or "")
         sanctuary_run_config(menu_name='adventures')

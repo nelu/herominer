@@ -29,7 +29,7 @@ def game_is_open():
 
 def open_game():
     global GAME_IS_OPEN
-    from .lobby import is_on_main_screen, back_to_lobby
+    from .city import is_on_main_screen, back_to_lobby
     """Open the game in the browser."""
 
     if game_is_open() and is_on_main_screen():
@@ -44,7 +44,7 @@ def open_game():
                             and driver.start(action="main-screen")
                             and back_to_lobby())
 
-        GAME_IS_OPEN or log.error('open_game: failed to open game lobby')
+        GAME_IS_OPEN or log.error('open_game: failed to open the city screen')
     else:
         log.debug('open_game: already open')
 
@@ -53,8 +53,8 @@ def open_game():
 
 def invalidate_session():
     global GAME_IS_OPEN
-    from . import lobby
-    lobby.ON_LOBBY_SCREEN = 0
+    from . import city
+    city.ON_CITY_SCREEN = 0
     GAME_IS_OPEN = False
     game_stats.reset_stats()
 
@@ -66,7 +66,7 @@ def close_game():
 
 # nice for task scheduling
 def play_action(file, go_back=False):
-    from .lobby import back_to_lobby
+    from .city import back_to_lobby
 
     r = open_game() and driver.start(file)
     go_back and back_to_lobby()

@@ -4,7 +4,7 @@ require_integration()
 
 import unittest
 
-from hm.game.lobby.airship import check_expeditions, get_opened_chests, open_chest
+from hm.game.city.airship import check_expeditions, get_opened_chests, open_chest
 
 
 class MyTestCase(unittest.TestCase):

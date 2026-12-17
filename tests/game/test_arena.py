@@ -4,7 +4,7 @@ require_integration()
 
 import unittest
 
-from hm.game.lobby.arena import check_complete
+from hm.game.city.arena import check_complete
 
 
 class MyTestCase(unittest.TestCase):

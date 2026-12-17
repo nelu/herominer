@@ -4,7 +4,7 @@ from ..driver import player as driver
 from ..driver import JSONConfig
 from . import play_action
 from .heroes.manager import instance as hero_manager
-from .lobby import back_to_lobby, campaign
+from .city import back_to_lobby, campaign
 from .player import player_stats
 from ..utils.log import logger
 from ..utils import session

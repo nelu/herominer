@@ -1,4 +1,4 @@
-"""Read-only snapshot of the stats and lobby markers shown on the dashboard."""
+"""Read-only snapshot of the stats and city markers shown on the dashboard."""
 from flask import Blueprint, jsonify
 
 from ..utils import store

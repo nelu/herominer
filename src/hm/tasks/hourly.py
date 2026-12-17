@@ -10,6 +10,5 @@ def run_all_tasks():
     # quests.complete_quests()
     # heroes.upgrade_heroes()  # Upgrading heroes based on priority
 
-    # lobby.close_game()
 
     log.info("All hourly tasks completed!")

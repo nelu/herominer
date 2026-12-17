@@ -63,7 +63,20 @@ for Python installs. Set `HM_CONFIG_DIR` to use a different writable directory.
 The loader checks its in-memory cache and SQLite before looking for a writable
 config file and then falling back to the shipped default.
 
-## Local build
+## Local Python package build
+
+From the project root, use Python 3.13 to build the source archive and wheel:
+
+```powershell
+python -m pip install build
+python -m build --sdist --wheel --outdir release
+```
+
+The `.tar.gz` source archive and `.whl` wheel go directly into `release/`.
+Passing both flags builds both artifacts from the checkout, so Setuptools stages
+the wheel under `release/build-package/`.
+
+## Local Nuitka build
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-docker.ps1 -AppVersion 1.0.0

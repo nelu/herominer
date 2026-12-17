@@ -4,7 +4,7 @@ require_integration()
 
 import unittest
 
-from hm.game.lobby.tower import run_tower
+from hm.game.city.tower import run_tower
 
 class MyTestCase(unittest.TestCase):
 
