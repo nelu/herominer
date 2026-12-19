@@ -35,12 +35,13 @@
     "play_city/menu-outland": {
       "interval": "2 hours",
       "after": "01:00:00",
-      "function": "game.city.run_if_notification",
+      "function": "game.city.actions.run_if_notification",
       "args": [
         "outland"
       ]
     },
     "game.city.check_menus": {
+      "function": "game.city.actions.check_menus",
       "interval": "1 hour"
     }
   },

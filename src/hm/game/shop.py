@@ -1,5 +1,8 @@
-from ..driver import player as driver, JSONConfig
-from . import open_game, play_action, player
+from ..driver.config import JSONConfig
+from ..driver.runtime import player as driver
+from . import player
+from .actions import play_action
+from .lifecycle import open_game
 from .heroes.manager import instance as hero_manager
 from ..utils.log import logger
 

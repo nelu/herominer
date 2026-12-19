@@ -1,8 +1,8 @@
-from ...driver import player as driver
-from .. import open_game
+from ...driver.runtime import player as driver
+from ..lifecycle import open_game
 from ...utils.session import daily
 from ...utils.log import logger
-from . import back_to_lobby
+from .navigation import back_to_lobby
 
 log = logger(__name__)
 

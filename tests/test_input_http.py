@@ -22,7 +22,7 @@ from tests.config_helpers import config_overrides
 def serve_callbacks(config, ready):
     """Spawned process: exercise the real app registration and local HTTP boundary."""
     from werkzeug.serving import make_server
-    from hm.web import WebServer
+    from hm.web.server import WebServer
     apply_snapshot(config)
     with make_server('127.0.0.1', 0, WebServer().app) as server:
         ready.send(server.server_port)

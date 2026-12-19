@@ -1,7 +1,9 @@
-from .. import open_game, play_action
-from ..city import back_to_lobby
+from ..actions import play_action
+from ..city.navigation import back_to_lobby
+from ..lifecycle import open_game
 from ...utils.log import logger
-from ...driver import player as driver, JSONConfig
+from ...driver.config import JSONConfig
+from ...driver.runtime import player as driver
 from ..heroes.stats import StatusData
 from ...utils.session import daily, status
 

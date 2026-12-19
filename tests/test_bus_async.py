@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 from hm import jobs, playback
 from hm.config.opts import CONF, snapshot
 from hm.config.runtime import config_manager
-from hm.driver import BrowserCommandError, DriverInterface
+from hm.driver.exceptions import BrowserCommandError
+from hm.driver.interface import DriverInterface
 from hm.tasks import helper
 from hm.utils import bus as bus_mod
 from hm.utils import events, log as log_mod, service, session, store
@@ -290,9 +291,9 @@ class ZeroMQAsyncArchitectureTests(unittest.TestCase):
         # Verify recovery without touching any real, manually opened windows.
         browser = Mock(pid=1234)
         orphaned_driver = Mock(pid=1235)
-        with patch('hm.driver.browser_processes', return_value=[browser]) as scan, \
-             patch('hm.driver.terminate_processes') as terminate, \
-             patch('hm.driver.psutil.Process') as process:
+        with patch('hm.driver.client.browser_processes', return_value=[browser]) as scan, \
+             patch('hm.driver.client.terminate_processes') as terminate, \
+             patch('hm.driver.client.psutil.Process') as process:
             process.return_value.ppid.return_value = os.getpid()
             process.return_value.children.return_value = [orphaned_driver]
             with self.assertRaisesRegex(BrowserCommandError, 'after 2 attempts'):

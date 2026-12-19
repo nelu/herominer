@@ -9,7 +9,7 @@ from hm import playback
 from hm.config.opts import CONF
 from hm.utils import store
 from tests.config_helpers import config_overrides
-from hm.web import WebServer
+from hm.web.server import WebServer
 
 
 class DashboardTests(unittest.TestCase):
@@ -35,7 +35,7 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(self.client.get(route, headers={'Accept': 'application/json'}).is_json)
 
     def test_hero_editor_persists_a_new_hero_without_fetching_game_stats(self):
-        from hm.game import game_stats
+        from hm.game.runtime import game_stats
         with patch.object(game_stats, 'update_stats', side_effect=AssertionError('unexpected game browser fetch')):
             data = {'name': 'Fixture Hero', 'id': 10001}
             result = self.client.post('/heroes/', json=data)

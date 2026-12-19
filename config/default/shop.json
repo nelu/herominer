@@ -3,19 +3,19 @@
     "shop_daily_guild/titan-valley": {
       "tags": ["guild", "titan-valley", "shop"],
       "interval": "6 hours",
-      "function": "game.guild.check_complete",
+      "function": "game.guild.actions.check_complete",
       "args": ["guild_valley_shopping", "guild/titan-valley/shop"]
     },
     "shop_daily_guild/island": {
       "tags": ["guild", "titan-island", "shop"],
       "interval": "6 hours",
-      "function": "game.guild.check_complete",
+      "function": "game.guild.actions.check_complete",
       "args": ["guild_island_shopping","guild/island/shop"]
     },
     "shop_daily_guild/sanctuary": {
       "tags": ["guild", "sanctuary", "shop"],
       "interval": "6 hours",
-      "function": "game.guild.check_complete",
+      "function": "game.guild.actions.check_complete",
       "args": ["guild_sanctuary_shopping", "guild/sanctuary/sanctuary-buy-items"]
     }
   },

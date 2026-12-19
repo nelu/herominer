@@ -1,5 +1,5 @@
 ﻿"""Player profile, levels, energy, and hero management"""
-from . import game_stats
+from .runtime import game_stats
 from .heroes.stats import StatusData
 from ..utils.log import logger
 from ..utils.session import status

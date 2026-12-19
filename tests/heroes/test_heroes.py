@@ -3,7 +3,7 @@ from tests import require_integration
 require_integration()
 
 import unittest
-from hm.game.heroes.hero import Hero
+from hm.game.heroes.hero.hero import Hero
 from hm.game.heroes.manager import instance
 
 class HeroesTestCase(unittest.TestCase):
@@ -50,7 +50,7 @@ class HeroesTestCase(unittest.TestCase):
         self.assertEqual(names.__len__(), heroes.__len__())  # add assertion here
 
     def test_hero_save(self):
-        from hm.game.heroes.hero import Hero
+        from hm.game.heroes.hero.hero import Hero
 
         h = Hero.load('artemis')
         h.slots.equip_item('sukky', 22)

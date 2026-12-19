@@ -7,7 +7,8 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
-from hm.driver import BrowserSession, player
+from hm.driver.browser import BrowserSession
+from hm.driver.runtime import player
 from hm.driver.config import write_coords
 from hm.config.opts import CONF
 from hm.utils.service import wait

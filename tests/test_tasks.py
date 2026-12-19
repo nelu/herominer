@@ -89,7 +89,7 @@ class TasksTestCase(unittest.TestCase):
         jobs.set_runner(runner)
         self.addCleanup(jobs.set_runner, None)
         helper.schedule_task("test_periodic", {
-            "function": "game.game_is_open",
+            "function": "game.lifecycle.game_is_open",
             "interval": "1 hour",
         })
         self.assertIn("test_periodic", helper.CONFIG)
@@ -178,7 +178,7 @@ class TaskRoutesTestCase(unittest.TestCase):
         jobs.set_runner(None)
         helper.CONFIG.clear()
         self.addCleanup(store.reset_connections)
-        from hm.web import WebServer
+        from hm.web.server import WebServer
         self.client = WebServer().app.test_client()
 
     def test_write_routes_are_disabled(self):

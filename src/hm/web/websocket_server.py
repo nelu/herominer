@@ -6,7 +6,7 @@ from flask_socketio import SocketIO, join_room, leave_room
 from flask import request
 from werkzeug.serving import make_server
 
-from . import WebServer
+from .server import WebServer
 from .live_dashboard import LiveDashboard
 from .tasks.routes import task_snapshot
 from ..config.runtime import JSON_GROUP, config_manager

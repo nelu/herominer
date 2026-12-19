@@ -1,5 +1,5 @@
 ﻿"""Handles Titan battle automation with session tracking"""
-from ..heroes.hero import Hero
+from ..heroes.hero.hero import Hero
 from ...utils.data_model import DataModel
 
 titan_data = DataModel('titans', 'titans.json')

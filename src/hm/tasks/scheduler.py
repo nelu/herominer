@@ -9,7 +9,7 @@ from ..config.runtime import JSON_GROUP
 from ..config.signals import config_changed
 from .catalog import component_specs
 from .helper import schedule_task, set_catalog
-from ..game import close_game, game_is_open
+from ..game.lifecycle import close_game, game_is_open
 from ..utils.bus import bus
 from ..utils.events import ingest_remote_event, register_event, unregister_event, run_handle_events
 from ..utils.service import check_shutdown, GracefulExit

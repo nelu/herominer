@@ -1,9 +1,10 @@
 """Managing player inventory - gold, items, artifacts"""
-from ..driver import player as driver, JSONConfig
+from ..driver.config import JSONConfig
+from ..driver.runtime import player as driver
 from .heroes.stats import StatusData
 from ..utils.log import logger
-from .city import back_to_lobby
-from . import open_game
+from .city.navigation import back_to_lobby
+from .lifecycle import open_game
 
 log = logger(__name__)
 

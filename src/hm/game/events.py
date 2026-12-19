@@ -1,4 +1,5 @@
-from . import play_action, config as game_config
+from .actions import play_action
+from .settings import config as game_config
 from ..utils.log import logger
 from ..utils.session import status
 

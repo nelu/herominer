@@ -1,4 +1,4 @@
-from flask import request, jsonify, render_template
+from flask import Blueprint, request, jsonify, render_template
 
 from ...config.runtime import (ConfigRestartRequired, ConfigUnknownOption,
                                config_manager)
@@ -6,8 +6,8 @@ from ...driver.config import (ConfigNameError, JSONConfig, config_file,
                               config_names, resolve_config_name)
 from ...tasks.catalog import validate_config
 from ...utils.log import logger
-from . import config_api
 
+config_api = Blueprint('configuration', 'hm.web.configuration')
 log = logger(__name__)
 
 def _target(raw):

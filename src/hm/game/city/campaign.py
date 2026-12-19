@@ -1,7 +1,8 @@
 """Handles Campaign mode automation"""
-from ...driver import player as driver, JSONConfig
+from ...driver.config import JSONConfig
 from ...utils.log import logger
 from ...utils.session import daily
+from ..actions import perform_action
 
 log = logger(__name__)
 
@@ -14,4 +15,4 @@ def config():
 
 def start_campaign_mission(mission_id):
     """Starts a campaign mission"""
-    actions.perform_action(f"start-campaign-{mission_id}")
+    perform_action(f"start-campaign-{mission_id}")

@@ -2,11 +2,13 @@ from datetime import datetime
 
 from py_linq import Enumerable
 
-from ...driver import JSONConfig
+from ...driver.config import JSONConfig
 from ...utils.log import logger
 from ...utils.session import status, daily
-from ..city import back_to_lobby
-from .. import open_game, game_stats, play_action
+from ..actions import play_action
+from ..city.navigation import back_to_lobby
+from ..lifecycle import open_game
+from ..runtime import game_stats
 from .adventure import Adventure
 
 log = logger(__name__)

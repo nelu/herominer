@@ -5,7 +5,7 @@ require_integration()
 import json
 import os
 import unittest
-from hm.game.heroes.hero import Hero
+from hm.game.heroes.hero.hero import Hero
 from hm.utils.session import daily
 from ..helpers import load_fixture
 temp = daily('tests')

@@ -3,7 +3,7 @@ from tests import require_integration
 require_integration()
 
 import unittest
-from hm.game.heroes.hero import Hero
+from hm.game.heroes.hero.hero import Hero
 
 class ArtifactsTestCase(unittest.TestCase):
 

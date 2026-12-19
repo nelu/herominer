@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 import psutil
 
-from hm.driver import browser_processes, terminate_processes
+from hm.driver.processes import browser_processes, terminate_processes
 from hm.game.stats import fetch_stats_with_retries
 
 
@@ -19,8 +19,8 @@ class BrowserRecoveryTests(unittest.TestCase):
         other_install.exe.return_value = r'C:\Portable\brave.exe'
         exited = Mock(pid=103, info={'name': 'brave.exe'})
         exited.exe.side_effect = psutil.NoSuchProcess(exited.pid)
-        with patch('hm.driver.psutil.process_iter', return_value=[main, child, other_install, exited]), \
-             patch('hm.driver.psutil.wait_procs', side_effect=[([main], [child]), ([child], [])]):
+        with patch('hm.driver.processes.psutil.process_iter', return_value=[main, child, other_install, exited]), \
+             patch('hm.driver.processes.psutil.wait_procs', side_effect=[([main], [child]), ([child], [])]):
             terminate_processes(list(browser_processes(binary)))
 
         main.terminate.assert_called_once()

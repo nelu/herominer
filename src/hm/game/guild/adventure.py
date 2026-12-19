@@ -1,14 +1,14 @@
-from ...driver import player as driver
+from ...driver.runtime import player as driver
 from ...driver.config import write_coords
 from ..heroes.stats import StatusData
 from ...utils.log import logger
-from . import play
+from .actions import play
 from .sanctuary import set_run_config as sanctuary_run_config
 from ...utils.session import status
 
-from .. import open_game
+from ..lifecycle import open_game
 from ..chat import send_chat_msg
-from ..city import back_to_lobby
+from ..city.navigation import back_to_lobby
 
 log = logger(__name__)
 d = status()

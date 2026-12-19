@@ -1,7 +1,7 @@
 {
   "stats_timeout": "2 hours",
   "tasks": {
-    "game.heroes.manager.run_tasks": {
+    "game.heroes.manager.run_management": {
       "interval": "1 hour"
     }
   },

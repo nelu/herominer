@@ -13,7 +13,7 @@ from selenium.common.exceptions import NoSuchWindowException
 
 from hm import state
 from hm.config.opts import CONF
-from hm.driver import DriverInterface
+from hm.driver.interface import DriverInterface
 from hm.driver.control import DriverControl, ResourceSampler, find_process
 from hm.driver.worker import open_game, page_details
 from hm.utils import store

@@ -4,7 +4,7 @@
       "tags": ["chat"],
       "interval": "1 hour",
       "after": "20:00:00",
-      "function": "game.check_complete",
+      "function": "game.actions.check_complete",
       "args": ["chat-sent-img","chat/send-chat-img"]
     }
   }

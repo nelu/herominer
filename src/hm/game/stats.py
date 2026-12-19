@@ -1,7 +1,7 @@
 import time
 
 from .. import state
-from ..driver import BrowserCommandError, BrowserRetriesExhausted, player
+from ..driver.exceptions import BrowserCommandError, BrowserRetriesExhausted
 from ..config.opts import CONF
 from ..utils.log import logger
 from ..utils.data_model import DataModel
@@ -100,6 +100,9 @@ class GameStats:
         return self.data.get_item(field)
 
     def get_stats(self, timeout=100, max_retries=5, close_tab=False):
+        # The worker also imports this module for the capture functions above.
+        from ..driver.runtime import player
+
         try:
             # Budget for navigation, API capture, and WebDriver startup/cleanup on each attempt.
             request_timeout = max(1, max_retries) * (2 * timeout + 90)

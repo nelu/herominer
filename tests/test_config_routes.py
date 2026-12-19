@@ -53,7 +53,7 @@ class ConfigRouteTests(unittest.TestCase):
         jobs.set_runner(None)
         helper.CONFIG.clear()
         self.addCleanup(store.reset_connections)
-        from hm.web import WebServer
+        from hm.web.server import WebServer
         self.client = WebServer().app.test_client()
 
     @property

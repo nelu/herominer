@@ -1,6 +1,6 @@
 # Managed browser and bundled collector
 
-The dashboard and scheduled tasks share `hm.driver.player`. Its `request` method runs a named operation on the Selenium worker, one at a time. The worker keeps the browser alive between operations. `None`, `False`, and `[]` are valid results; a handled error raises `BrowserCommandError`. A transport failure or timeout ends the session. Stop can interrupt an in-flight browser operation.
+The dashboard and scheduled tasks share `hm.driver.runtime.player`. Its `request` method runs a named operation on the Selenium worker, one at a time. The worker keeps the browser alive between operations. `None`, `False`, and `[]` are valid results; a handled error raises `BrowserCommandError` from `hm.driver.exceptions`. A transport failure or timeout ends the session. Stop can interrupt an in-flight browser operation.
 
 ## Driver dashboard
 
@@ -21,7 +21,7 @@ system Brave profile and stores ChromeDriver in `data/browser/drivers`.
 To collect bonus links from the active tab:
 
 ```python
-from hm.driver import player
+from hm.driver.runtime import player
 
 links = player.request('collect_bonus_links', timeout=180)
 ```

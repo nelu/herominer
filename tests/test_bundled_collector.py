@@ -8,7 +8,7 @@ from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
-from hm.driver import BrowserClient
+from hm.driver.client import BrowserClient
 
 TEST_SCROLL = {'settle_ms': 100, 'idle_rounds': 2, 'max_steps': 6}
 

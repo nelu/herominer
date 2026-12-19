@@ -1,7 +1,7 @@
 """Handles Outland """
 
 from ...utils.log import logger
-from . import  process_menu
+from .actions import process_menu
 
 log = logger(__name__)
 
@@ -20,4 +20,3 @@ def check_free():
     )
 
     log.debug("check_free: Finished")
-

@@ -1,5 +1,5 @@
 import random
-from ..driver import JSONConfig
+from ..driver.config import JSONConfig
 from .session import status
 
 

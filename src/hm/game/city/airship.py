@@ -1,15 +1,15 @@
 """Automates Tower mode"""
-from ...driver import player as driver
+from ...driver.runtime import player as driver
 from ...utils.log import logger
 from ...utils.session import status, daily as daily_session
-from . import menus
-from .. import open_game
+from ..lifecycle import open_game
+from .navigation import open_menu
 
 log = logger(__name__)
 
 
 def open_airship():
-    return menus.open_menu(name="airship")
+    return open_menu(name="airship")
 
 
 # Open one airship chest daily for hero artifacts

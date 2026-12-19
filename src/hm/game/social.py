@@ -4,9 +4,10 @@ from pathlib import Path
 from uuid import uuid4
 from urllib.parse import urlparse
 from ..config.opts import CONF
-from ..driver import player as driver, JSONConfig
+from ..driver.config import JSONConfig
+from ..driver.runtime import player as driver
 from ..utils import session
-from . import close_game
+from .lifecycle import close_game
 from ..utils.log import logger
 
 log = logger(__name__)

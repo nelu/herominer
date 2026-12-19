@@ -5,8 +5,8 @@ from py_linq import Enumerable
 from .hero.artifacts import Artifacts
 from .hero.hero import Hero
 from ..heroes.hero_data import HeroData
-from ..city import back_to_lobby
-from .. import  play_action
+from ..actions import play_action
+from ..city.navigation import back_to_lobby
 from ...utils.log import logger
 from ...utils.session import daily
 
@@ -81,17 +81,18 @@ class HeroManager:
         back_to_lobby()
         return u
 
-    def run_management(self):
-        # once a day
-        DATA.is_complete("update_heroes_stats") or (
-                self.update_heroes_stats() and DATA.mark_complete("update_heroes_stats")
-        )
 
-        # pick old heroes to update stats
-        # self.update_heroes_stats()
 
 
 instance = HeroManager()
 
-def run_tasks():
-    return instance.run_management()
+
+def run_management():
+    # once a day
+    DATA.is_complete("update_heroes_stats") or (
+            instance.update_heroes_stats() and DATA.mark_complete("update_heroes_stats")
+    )
+
+    # pick old heroes to update stats
+    # self.update_heroes_stats()
+

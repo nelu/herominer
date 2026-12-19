@@ -204,13 +204,13 @@ def _specs_from(tasks, source: str) -> list[TaskSpec]:
 
 
 def _component_configs():
-    from ..game import config as game_config
-    from ..game.heroes import config as heroes_config
-    from ..game.guild import config as guild_config
+    from ..game.settings import config as game_config
+    from ..game.heroes.settings import config as heroes_config
+    from ..game.guild.settings import config as guild_config
     from ..game.grow import config as grow_config
     from ..game.chat import config as chat_config
     from ..game.social import config as social_config
-    from ..game.city import config as city_config
+    from ..game.city.settings import config as city_config
 
     return [
         ("city-lobby.json", city_config),

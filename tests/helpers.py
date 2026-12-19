@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from hm.game import game_stats
+from hm.game.runtime import game_stats
 from hm.utils.session import daily
 
 temp = daily('tests')

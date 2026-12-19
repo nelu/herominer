@@ -6,10 +6,11 @@ from unittest.mock import MagicMock, patch
 
 from seleniumwire import SeleniumWireOptions
 from seleniumwire import backend as wire_backend
+from seleniumwire_gpl import UndetectedChrome
 from undetected_chromedriver import ChromeOptions
 
 with patch.dict(os.environ, {'HM_DISABLE_REDIS_LOGGING': '1'}):
-    from hm.driver import BrowserSession, ManagedUndetectedChrome, UndetectedChrome
+    from hm.driver.browser import BrowserSession, ManagedUndetectedChrome
     from hm.driver.chromedriver import detect_browser_major, resolve_browser_version, resolve_driver_settings
 
 
@@ -36,7 +37,7 @@ class DriverConfigurationTestCase(unittest.TestCase):
 
         with patch('hm.driver.chromedriver.detect_browser_major', return_value=None), \
              patch('undetected_chromedriver.Patcher') as patcher, \
-             patch('hm.driver.ManagedUndetectedChrome', return_value=driver) as driver_class:
+             patch('hm.driver.browser.ManagedUndetectedChrome', return_value=driver) as driver_class:
             patcher.data_path = ''
             result = BrowserSession.get_selenium(conf)
 
@@ -73,7 +74,7 @@ class DriverConfigurationTestCase(unittest.TestCase):
         driver = MagicMock()
         with patch('hm.driver.chromedriver.detect_browser_major', return_value=135), \
              patch('undetected_chromedriver.Patcher') as patcher, \
-             patch('hm.driver.ManagedUndetectedChrome', return_value=driver) as driver_class:
+             patch('hm.driver.browser.ManagedUndetectedChrome', return_value=driver) as driver_class:
             patcher.data_path = ''
             BrowserSession.get_selenium(conf)
 
@@ -96,7 +97,7 @@ class DriverConfigurationTestCase(unittest.TestCase):
             driver = MagicMock()
             with patch('hm.driver.chromedriver.detect_browser_major', return_value=135) as detect, \
                  patch('undetected_chromedriver.Patcher') as patcher, \
-                 patch('hm.driver.ManagedUndetectedChrome', return_value=driver) as driver_class:
+                 patch('hm.driver.browser.ManagedUndetectedChrome', return_value=driver) as driver_class:
                 patcher.data_path = ''
                 BrowserSession.get_selenium(conf)
 

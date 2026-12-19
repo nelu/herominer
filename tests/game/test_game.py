@@ -4,13 +4,14 @@ require_integration()
 
 import unittest
 
-from hm.driver import player
-from hm.game import game_stats, open_game
+from hm.driver.runtime import player
+from hm.game.lifecycle import open_game
+from hm.game.runtime import game_stats
 from hm.game.chat import announce_bonus_links
 from hm.game.events import has_event
 from hm.game.social import set_valid_bonus_links
 
-from hm.game import config as game_config
+from hm.game.settings import config as game_config
 
 
 class GameTestCase(unittest.TestCase):

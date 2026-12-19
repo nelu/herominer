@@ -1,9 +1,12 @@
 from jinja2 import Template
 
-from ..driver import player as driver, JSONConfig
-from .city import back_to_lobby
+from ..driver.config import JSONConfig
+from ..driver.runtime import player as driver
+from .city.navigation import back_to_lobby
 from ..utils.log import logger
-from . import social, open_game, play_action
+from . import social
+from .actions import play_action
+from .lifecycle import open_game
 from ..utils import session
 
 log = logger(__name__)

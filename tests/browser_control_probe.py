@@ -164,7 +164,7 @@ def _command(client, action, driver='chromium'):
 
 def managed():
     from hm.config.opts import load_config, driver_conf
-    from hm.driver import player
+    from hm.driver.runtime import player
     from hm.web.websocket_server import SocketIOWebServer
 
     load_config({})

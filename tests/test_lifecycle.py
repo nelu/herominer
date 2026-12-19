@@ -219,8 +219,8 @@ class BlockedFacilityTests(unittest.TestCase):
         facility = lifecycle_mod.DriverService(lifecycle)
         facility.start()
         lifecycle._start_order = [facility]
-        with patch("hm.driver.player.stop_owned", side_effect=lambda: release.wait(5)), \
-                patch("hm.driver.player.emergency_stop") as reap:
+        with patch("hm.driver.runtime.player.stop_owned", side_effect=lambda: release.wait(5)), \
+                patch("hm.driver.runtime.player.emergency_stop") as reap:
             started = time.monotonic()
             lifecycle.stop()
             elapsed = time.monotonic() - started
@@ -356,7 +356,7 @@ class LifecycleFailureTests(unittest.TestCase):
             facility.start()
             lifecycle._start_order.append(facility)
         started = time.monotonic()
-        with patch('hm.driver.player.emergency_stop'):
+        with patch('hm.driver.runtime.player.emergency_stop'):
             lifecycle.stop()
             elapsed = time.monotonic() - started
             release.set()

@@ -1,11 +1,11 @@
 ﻿"""Handles completing daily and event quests with session storage"""
-from ..driver import JSONConfig
+from ..driver.config import JSONConfig
 from .guild.sanctuary import summon_pets, summon_count
 from .city import airship
 from .player import player_stats
 from ..utils.log import logger
 from ..utils.session import daily
-from .city import back_to_lobby
+from .city.navigation import back_to_lobby
 from .heroes.manager import instance
 
 D = daily()

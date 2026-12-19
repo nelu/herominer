@@ -4,7 +4,7 @@ require_integration()
 
 import unittest
 from hm.game.heroes.manager import instance
-from hm.game.heroes.hero import Hero
+from hm.game.heroes.hero.hero import Hero
 from hm.utils.session import status
 
 

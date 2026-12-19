@@ -5,8 +5,8 @@ import time
 
 import psutil
 
-from . import player
-from ..config import driver_conf
+from .runtime import player
+from ..config.opts import driver_conf
 from ..config.opts import CONF
 
 
@@ -232,9 +232,9 @@ class DriverControl:
             elif action == 'start':
                 player.request('open_game', timeout=150)
             else:
-                from .. import game
+                from ..game.lifecycle import invalidate_session
                 player.stop_chromium(expected=expected)
-                game.invalidate_session()
+                invalidate_session()
             if action == 'start' and self.state(name) == 'stopped':
                 raise RuntimeError('Process exited during startup')
         except Exception as exc:

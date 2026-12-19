@@ -1,6 +1,6 @@
 from datetime import datetime
 from pytimeparse import parse
-from .. import config
+from ..settings import config
 from ...utils.screen_data import ScreenData
 from ...utils.session import status, daily
 

@@ -1,9 +1,12 @@
 """Automates Tower mode"""
-from ...driver import player as driver, JSONConfig
-from .. import game_stats, open_game
+from ...driver.config import JSONConfig
+from ...driver.runtime import player as driver
+from ..lifecycle import open_game
+from ..runtime import game_stats
 from ...utils.session import daily
 from ...utils.log import logger
-from . import back_to_lobby, menus
+from .menu import menus
+from .navigation import back_to_lobby, open_menu
 
 log = logger(__name__)
 
@@ -64,7 +67,7 @@ def run_tower():
         return False
 
     if (menus.open_menu_notification("tower")
-            or (not is_complete() and menus.open_menu("tower"))):
+            or (not is_complete() and open_menu("tower"))):
         log.info("run_tower: Collecting points and checking battles.")
         set_level()
         log.debug("Tower: Collecting points")

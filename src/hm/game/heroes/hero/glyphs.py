@@ -1,6 +1,6 @@
 from ....utils.log import logger
 from ..stats import StatusData
-from ....driver import player as driver
+from ....driver.runtime import player as driver
 log = logger(__name__)
 
 

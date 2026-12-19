@@ -1,7 +1,7 @@
 from datetime import datetime
 from pytimeparse import parse
 
-from ... import game_stats
+from ...runtime import game_stats
 from .evolution import HeroEvolution
 from .stats import Stats
 from .skills import Skills
@@ -11,13 +11,13 @@ from .glyphs import GlyphSystem
 from .artifacts import Artifacts
 from .ascension import Ascension
 from ..hero_data import hero_data
-from .. import config
-from ....driver import player as driver
+from ..settings import config
+from ....driver.runtime import player as driver
 from ....utils.session import daily
 from ....utils.log import logger
-from ...city import menus
+from ...city.navigation import open_menu as open_city_menu
 from ..stats import StatusData
-from ... import set_view
+from ...navigation import set_view
 
 log = logger(__name__)
 
@@ -123,7 +123,7 @@ class Hero(StatusData):
         if not self.is_available():
             return o
 
-        o = open_menu and menus.open_menu("heroes") or True
+        o = open_menu and open_city_menu("heroes") or True
 
         if o:
             log.info(f"open_hero: Opening - {self.short_name}")

@@ -35,7 +35,7 @@ def main():
 
     from hm import daemon, lifecycle
     from hm.config.opts import load_config
-    from hm.driver import player
+    from hm.driver.runtime import player
     from hm.tasks import scheduler
     from hm.tasks.catalog import TaskSpec
     from hm.utils import store

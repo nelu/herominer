@@ -130,7 +130,8 @@ def bootstrap(args):
     global log
 
     # Resolve configuration before importing any settings consumer.
-    from .config import load_config, check_settings, config_manager
+    from .config.opts import check_settings, load_config
+    from .config.runtime import config_manager
     load_config(vars(args))
     config_manager.start()
 

@@ -1,9 +1,10 @@
-from flask import request, jsonify, render_template
-from . import hero_api
+from flask import Blueprint, request, jsonify, render_template
 import re
 
-from ...game.heroes.hero import Hero
+from ...game.heroes.hero.hero import Hero
 from ...game.heroes.hero_data import HeroData
+
+hero_api = Blueprint('heroes', 'hm.web.heroes')
 
 @hero_api.route("/", methods=["GET"])
 def list_heroes():

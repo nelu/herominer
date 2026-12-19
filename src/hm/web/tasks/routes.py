@@ -1,8 +1,9 @@
-from flask import request, jsonify, render_template
+from flask import Blueprint, request, jsonify, render_template
 
-from . import task_api
 from ... import jobs
 from ...utils.session import status
+
+task_api = Blueprint('tasks', 'hm.web.tasks')
 
 
 def _task_entry(spec, next_run, task_status):

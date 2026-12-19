@@ -1,10 +1,11 @@
 from py_linq import Enumerable
 
-from ..driver import player as driver
-from ..driver import JSONConfig
-from . import play_action
+from ..driver.config import JSONConfig
+from ..driver.runtime import player as driver
+from .actions import play_action
 from .heroes.manager import instance as hero_manager
-from .city import back_to_lobby, campaign
+from .city import campaign
+from .city.navigation import back_to_lobby
 from .player import player_stats
 from ..utils.log import logger
 from ..utils import session

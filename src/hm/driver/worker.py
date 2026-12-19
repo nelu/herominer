@@ -6,8 +6,9 @@ from selenium.common.exceptions import WebDriverException
 from ..config.opts import CONF
 from ..config.runtime import config_manager
 from ..utils.log import logger
-from . import BrowserRetriesExhausted, BrowserSession
+from .browser import BrowserSession
 from .collector import collect_bonus_links
+from .exceptions import BrowserRetriesExhausted
 
 log = logger(__name__)
 

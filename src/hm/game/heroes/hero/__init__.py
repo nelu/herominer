@@ -1,1 +1,1 @@
-from .hero import Hero
+"""Individual hero models and upgrades."""

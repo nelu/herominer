@@ -162,7 +162,7 @@ class DriverService(_Service):
     name = "driver"
 
     def _stop(self):
-        from .driver import player
+        from .driver.runtime import player
 
         player.stop_owned()
 
@@ -260,7 +260,7 @@ class Lifecycle:
         self._emergency_started.set()
         def reap():
             try:
-                from .driver import player
+                from .driver.runtime import player
                 player.emergency_stop()
             except BaseException:
                 log.exception("shutdown: emergency driver cleanup failed")

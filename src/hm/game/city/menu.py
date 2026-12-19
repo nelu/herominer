@@ -1,7 +1,11 @@
-from ...driver import player as driver
+from ...driver.runtime import player as driver
 from ...utils.log import logger
 from ...utils.session import daily as daily_session, status
-from .. import open_game, play_action
+from ..actions import play_action
+from ..lifecycle import open_game
+from ..navigation import set_view
+from .navigation import back_to_lobby, open_menu
+from .settings import config
 
 log = logger(__name__)
 
@@ -20,19 +24,17 @@ class Menus:
 
     @staticmethod
     def back_to_lobby():
-        from . import back_to_lobby
         return back_to_lobby()
 
     @staticmethod
     def config():
-        from . import config
         return config()
 
     def open_menu_notification(self, name):
         """Returns True if city menu checks are needed."""
         log.info(f"open_menu_notification: {name} - checking notification")
 
-        return self.has_menu_notification(name) and self.open_menu(name)
+        return self.has_menu_notification(name) and open_menu(name)
 
     def process_menu(self, menu_name):
         """Checks and processes a menu if it has a notification."""
@@ -44,7 +46,7 @@ class Menus:
         log.debug(f"process_menu: {menu_name}")
         r = False
 
-        o = self.open_menu(menu_name) and play_action(f"city/menu-{menu_name}", True)
+        o = open_menu(menu_name) and play_action(f"city/menu-{menu_name}", True)
         return o
 
         # if session.persist('menu-check.txt', f"{menu_name}"):
@@ -53,18 +55,7 @@ class Menus:
         #         back_to_lobby()
         #         r or log.info(f"process_menu: {menu_name} menu has no notification")
 
-    def open_menu(self, name):
-        log.debug(f"open_menu: {name}")
-        r = (open_game() and self.set_menu_search(name).start("city/menu-open"))
-
-        return r
-
-    @staticmethod
-    def set_menu_search(name="default"):
-        return driver.set_run_inputs({'menu-check.txt': f"{name}"})
-
     def open_menu_click(self, name, coords=None):
-        from .. import set_view
         if not coords:
             coords = self.config()['coords'].get(name, None)
 
@@ -78,3 +69,6 @@ class Menus:
             return r
 
         return False
+
+
+menus = Menus()
